@@ -68,6 +68,8 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
   onLogInteraction,
 }) => {
   const [sessionState, setSessionState] = useState<'idle' | 'connecting' | 'live'>('idle');
+  const [micState, setMicState] = useState<'idle' | 'requesting' | 'active' | 'error'>('idle');
+  const [micError, setMicError] = useState<string | null>(null);
   const [languageCode, setLanguageCode] = useState<string>('auto');
   const [muted, setMuted] = useState<boolean>(false);
   const [noiseEnabled, setNoiseEnabled] = useState<boolean>(false);
@@ -130,6 +132,10 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
   const activeFaultRef = useRef<string>('GENERAL');
   const onCommitRef = useRef(onCommitWorkOrder);
   const onLogRef = useRef(onLogInteraction);
+  const isSessionLiveRef = useRef<boolean>(false);
+  const hasPersistedSessionRef = useRef<boolean>(false);
+  const micChunksSentRef = useRef<number>(0);
+  const peakMicRmsRef = useRef<number>(0);
 
   useEffect(() => {
     inventoryRef.current = inventory;
@@ -356,9 +362,10 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
   };
 
   const persistCurrentSessionLog = async () => {
-    const entries = transcriptRef.current;
-    if (entries.length === 0) return;
+    if (hasPersistedSessionRef.current) return;
+    hasPersistedSessionRef.current = true;
 
+    const entries = transcriptRef.current;
     const techText = entries
       .filter((e) => e.role === 'technician')
       .map((e) => e.text)
@@ -367,6 +374,17 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
       .filter((e) => e.role === 'copilot')
       .map((e) => e.text)
       .join(' | ');
+
+    if (!techText && !copilotText) {
+      const micWasSilent = micChunksSentRef.current === 0 || peakMicRmsRef.current < 0.004;
+      setSessionNotice({
+        level: 'warning',
+        message: micWasSilent
+          ? 'Session ended with no microphone audio detected. Allow browser mic access (or test using the Quick Scenarios / text bar below), and wait 1–2 seconds after speaking so YantraVoice responds live before ending.'
+          : 'Session ended before YantraVoice finished replying. Wait 1–2 seconds after speaking (or click "Finish Speaking") so the live response and transcript appear before clicking End Voice Session.',
+      });
+      return;
+    }
 
     const payload: Omit<InteractionLog, 'id' | 'userId' | 'createdAt' | 'updatedAt'> = {
       sessionId: sessionIdRef.current,
@@ -387,7 +405,14 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
 
     try {
       await onLogRef.current(payload);
+      setSessionNotice({
+        level: 'info',
+        message: isPreviewMode
+          ? `Session ${sessionIdRef.current} logged locally (Preview Mode). Sign in with Google to persist to Firestore.`
+          : `Session ${sessionIdRef.current} saved to Firestore. View saved logs under ROI Simulator → Recent Sessions.`,
+      });
     } catch (err) {
+      hasPersistedSessionRef.current = false;
       const message = err instanceof Error ? err.message : String(err);
       setPersistFailure({
         message: `Could not persist session telemetry log: ${message}`,
@@ -399,9 +424,15 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
   const handleStartSession = async () => {
     if (sessionState !== 'idle') return;
     setSessionState('connecting');
+    setMicState('requesting');
+    setMicError(null);
     setSessionNotice(null);
     setPersistFailure(null);
     setNoSourceFound(false);
+    isSessionLiveRef.current = false;
+    hasPersistedSessionRef.current = false;
+    micChunksSentRef.current = 0;
+    peakMicRmsRef.current = 0;
     outcomeRef.current = 'diagnosed';
     activeMachineRef.current = 'general';
     activeFaultRef.current = 'GENERAL';
@@ -417,9 +448,40 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
       sessionActiveSeconds: 0,
     });
 
+    // Unlock 24 kHz playback & request microphone synchronously inside the click gesture
+    const engine = getOrCreateAudioEngine();
+    void engine.unlockAudio();
+
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const ws = new WebSocket(`${protocol}//${window.location.host}/ws/live`);
     wsRef.current = ws;
+
+    const micPromise = engine
+      .startMicrophone((base64Chunk, rms) => {
+        if (rms > peakMicRmsRef.current) {
+          peakMicRmsRef.current = rms;
+        }
+        if (wsRef.current === ws && ws.readyState === WebSocket.OPEN && isSessionLiveRef.current) {
+          micChunksSentRef.current += 1;
+          if (rms > 0.02 && !turnStartMsRef.current) {
+            turnStartMsRef.current = performance.now();
+            firstAudioRecordedRef.current = false;
+          }
+          const audioMsg: WsClientMessage = { type: 'audio', data: base64Chunk };
+          ws.send(JSON.stringify(audioMsg));
+        }
+      })
+      .then(() => {
+        setMicState('active');
+        setMicError(null);
+      })
+      .catch((err) => {
+        setMicState('error');
+        const reason = err instanceof Error ? err.message : String(err);
+        setMicError(
+          `Microphone unavailable (${reason}). Allow mic access in your browser/iframe or use the Quick Scenarios / text bar below.`
+        );
+      });
 
     ws.onopen = () => {
       const startMsg: WsClientMessage = {
@@ -446,33 +508,15 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
         return;
       }
 
-      const engine = getOrCreateAudioEngine();
-
       if (msg.type === 'session_ready') {
         sessionIdRef.current = msg.sessionId;
+        isSessionLiveRef.current = true;
         setSessionState('live');
         appendTranscript(
           'system',
-          `Live audio connected (${msg.model} · ${msg.authMode === 'vertex_adc' ? 'Agent Platform ADC' : 'Server API Key'}). Speak in any language or use the operator prompt bar below.`
+          `Live audio connected (${msg.model} · ${msg.authMode === 'vertex_adc' ? 'Agent Platform ADC' : 'Server API Key'}). Speak naturally and pause 1–2s for YantraVoice to respond live.`
         );
-        try {
-          await engine.startMicrophone((base64Chunk, rms) => {
-            if (ws.readyState === WebSocket.OPEN) {
-              if (rms > 0.025 && !turnStartMsRef.current) {
-                turnStartMsRef.current = performance.now();
-                firstAudioRecordedRef.current = false;
-              }
-              const audioMsg: WsClientMessage = { type: 'audio', data: base64Chunk };
-              ws.send(JSON.stringify(audioMsg));
-            }
-          });
-        } catch {
-          setSessionNotice({
-            level: 'warning',
-            message:
-              'Headset microphone unavailable in this browser. Session remains live — use PCM Clip Runner or the text-turn bar below.',
-          });
-        }
+        await micPromise;
       } else if (msg.type === 'audio') {
         if (!firstAudioRecordedRef.current && turnStartMsRef.current !== null) {
           const ttfa = Math.max(1, Math.round(performance.now() - turnStartMsRef.current));
@@ -528,12 +572,21 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
       } else if (msg.type === 'session_notice') {
         setSessionNotice({ level: msg.level, message: msg.message });
         if (msg.level === 'error') {
-          setSessionState((curr) => (curr === 'connecting' ? 'idle' : curr));
+          setSessionState((curr) => {
+            if (curr === 'connecting') {
+              engine.stopMicrophone();
+              setMicState('idle');
+              return 'idle';
+            }
+            return curr;
+          });
         }
       } else if (msg.type === 'session_closed') {
+        isSessionLiveRef.current = false;
         engine.stopMicrophone();
         engine.stopClipStream();
         engine.flushPlayback();
+        setMicState('idle');
         setSessionState('idle');
         setSessionNotice({ level: 'info', message: msg.reason });
         void persistCurrentSessionLog();
@@ -541,6 +594,9 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
     };
 
     ws.onerror = () => {
+      isSessionLiveRef.current = false;
+      audioEngineRef.current?.stopMicrophone();
+      setMicState('idle');
       setSessionNotice({
         level: 'error',
         message: 'Live WebSocket connection error. Verify the terminal network connection.',
@@ -549,13 +605,16 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
     };
 
     ws.onclose = () => {
+      isSessionLiveRef.current = false;
       audioEngineRef.current?.stopMicrophone();
       audioEngineRef.current?.stopClipStream();
+      setMicState('idle');
       setSessionState('idle');
     };
   };
 
   const handleStopSession = () => {
+    isSessionLiveRef.current = false;
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       const stopMsg: WsClientMessage = { type: 'stop_session' };
       wsRef.current.send(JSON.stringify(stopMsg));
@@ -565,14 +624,28 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
     audioEngineRef.current?.stopMicrophone();
     audioEngineRef.current?.stopClipStream();
     audioEngineRef.current?.flushPlayback();
+    setMicState('idle');
     setSessionState('idle');
     void persistCurrentSessionLog();
+  };
+
+  const handleFinishSpeaking = () => {
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN && isSessionLiveRef.current) {
+      if (!turnStartMsRef.current) {
+        turnStartMsRef.current = performance.now();
+        firstAudioRecordedRef.current = false;
+      }
+      wsRef.current.send(JSON.stringify({ type: 'audio_stream_end' } satisfies WsClientMessage));
+    }
   };
 
   const handleToggleMute = () => {
     const next = !muted;
     setMuted(next);
     audioEngineRef.current?.setMuted(next);
+    if (next && wsRef.current && wsRef.current.readyState === WebSocket.OPEN && isSessionLiveRef.current) {
+      wsRef.current.send(JSON.stringify({ type: 'audio_stream_end' } satisfies WsClientMessage));
+    }
   };
 
   const handleToggleNoise = async () => {
@@ -731,14 +804,18 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
               <div className="text-xs font-mono text-[#64748B] dark:text-[#94A3B8] leading-snug whitespace-nowrap">
                 <div className="text-[#0F172A] dark:text-[#F8FAFC] font-medium">
                   {sessionState === 'live'
-                    ? 'LIVE · 16kHz IN / 24kHz OUT'
+                    ? micState === 'error'
+                      ? 'LIVE · MIC BLOCKED (USE TEXT)'
+                      : muted
+                        ? 'LIVE · MIC MUTED'
+                        : 'LIVE · MIC STREAMING 16kHz'
                     : sessionState === 'connecting'
                       ? 'HANDSHAKING LIVE API…'
                       : 'STANDBY · READY FOR HEADSET'}
                 </div>
                 <div>
                   {sessionState === 'live'
-                    ? `Active ${Math.floor(telemetry.sessionActiveSeconds / 60)}m ${telemetry.sessionActiveSeconds % 60}s`
+                    ? `Active ${Math.floor(telemetry.sessionActiveSeconds / 60)}m ${telemetry.sessionActiveSeconds % 60}s · Responds live`
                     : 'Plant-Issued Terminal · Hands-Free'}
                 </div>
               </div>
@@ -824,6 +901,17 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
               {muted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
               {muted ? 'Mic Muted' : 'Mute Mic'}
             </button>
+
+            {sessionState === 'live' && micState === 'active' && !muted && (
+              <button
+                type="button"
+                onClick={handleFinishSpeaking}
+                className="h-10 px-3.5 rounded-lg border border-[#1D4ED8]/40 bg-[#1D4ED8]/5 text-[#1D4ED8] dark:text-[#60A5FA] hover:bg-[#1D4ED8]/10 text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5" />
+                Finish Speaking
+              </button>
+            )}
 
             <div className="inline-flex items-center gap-2 h-10 px-3 rounded-lg border border-[#E2E8F0] dark:border-[#1E293B] bg-[#F8FAFC] dark:bg-[#0B1120]">
               <button
@@ -987,6 +1075,22 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
             ))}
           </div>
         </div>
+
+        {micError && (
+          <div
+            role="alert"
+            className="rounded-lg border border-[#D97706]/50 bg-[#D97706]/10 px-4 py-2.5 text-xs text-[#B45309] dark:text-[#FBBF24] flex items-center justify-between gap-3"
+          >
+            <span>{micError}</span>
+            <button
+              type="button"
+              onClick={() => setMicError(null)}
+              className="font-mono text-[11px] underline cursor-pointer shrink-0"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
         {sessionNotice && (
           <div

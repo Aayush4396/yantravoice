@@ -7,6 +7,23 @@
  * - Includes an in-app 16 kHz PCM Clip Recorder & real-time 1x PCM Clip Streamer.
  */
 
+export function downsampleTo16k(input: Float32Array, inputSampleRate: number): Float32Array {
+  if (inputSampleRate === 16000 || input.length === 0) {
+    return input;
+  }
+  const ratio = inputSampleRate / 16000;
+  const outputLength = Math.max(1, Math.floor(input.length / ratio));
+  const output = new Float32Array(outputLength);
+  for (let i = 0; i < outputLength; i++) {
+    const srcIndex = i * ratio;
+    const low = Math.floor(srcIndex);
+    const high = Math.min(input.length - 1, low + 1);
+    const frac = srcIndex - low;
+    output[i] = input[low] * (1 - frac) + input[high] * frac;
+  }
+  return output;
+}
+
 export function float32ToBase64Pcm16(float32: Float32Array): string {
   const int16 = new Int16Array(float32.length);
   for (let i = 0; i < float32.length; i++) {
@@ -77,26 +94,54 @@ export class VoiceAudioEngine {
     return { input: this.currentInputLevel, output: this.currentOutputLevel };
   }
 
-  async startMicrophone(onPcmChunk: (base64Pcm16: string, rms: number) => void): Promise<void> {
+  /**
+   * Must be called inside a user click gesture so Chrome/Safari unlock 24 kHz audio playback
+   * before asynchronous Live API audio chunks arrive.
+   */
+  async unlockAudio(): Promise<void> {
+    const ctx = this.ensureOutputContext();
+    if (ctx.state === 'suspended') {
+      try {
+        await ctx.resume();
+      } catch {
+        // ignore if already running
+      }
+    }
+  }
+
+  async startMicrophone(
+    onPcmChunk: (base64Pcm16: string, rms: number) => void
+  ): Promise<{ sampleRate: number }> {
     this.stopMicrophone();
 
-    this.inputCtx = new AudioContext({ sampleRate: 16000 });
-    if (this.inputCtx.state === 'suspended') {
-      await this.inputCtx.resume();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      throw new Error('Browser does not expose microphone capture (navigator.mediaDevices.getUserMedia).');
     }
 
     this.mediaStream = await navigator.mediaDevices.getUserMedia({
       audio: {
         channelCount: 1,
-        sampleRate: 16000,
         echoCancellation: true,
         noiseSuppression: true,
         autoGainControl: true,
       },
     });
 
+    try {
+      this.inputCtx = new AudioContext({ sampleRate: 16000 });
+    } catch {
+      this.inputCtx = new AudioContext();
+    }
+
+    if (this.inputCtx.state === 'suspended') {
+      await this.inputCtx.resume();
+    }
+
+    const actualRate = this.inputCtx.sampleRate;
+    const bufferSize = actualRate >= 44100 ? 4096 : 2048;
+
     this.sourceNode = this.inputCtx.createMediaStreamSource(this.mediaStream);
-    this.processorNode = this.inputCtx.createScriptProcessor(2048, 1, 1);
+    this.processorNode = this.inputCtx.createScriptProcessor(bufferSize, 1, 1);
     this.silentGain = this.inputCtx.createGain();
     this.silentGain.gain.value = 0;
 
@@ -105,21 +150,24 @@ export class VoiceAudioEngine {
         this.currentInputLevel = 0;
         return;
       }
-      const inputData = event.inputBuffer.getChannelData(0);
-      let sumSq = 0;
-      for (let i = 0; i < inputData.length; i++) {
-        sumSq += inputData[i] * inputData[i];
-      }
-      const rms = Math.sqrt(sumSq / inputData.length);
-      this.currentInputLevel = Math.min(1, rms * 4.5);
+      const rawData = event.inputBuffer.getChannelData(0);
+      const pcm16kData = downsampleTo16k(rawData, actualRate);
 
-      const base64 = float32ToBase64Pcm16(inputData);
+      let sumSq = 0;
+      for (let i = 0; i < pcm16kData.length; i++) {
+        sumSq += pcm16kData[i] * pcm16kData[i];
+      }
+      const rms = Math.sqrt(sumSq / Math.max(1, pcm16kData.length));
+      this.currentInputLevel = Math.min(1, rms * 5.0);
+
+      const base64 = float32ToBase64Pcm16(pcm16kData);
       onPcmChunk(base64, rms);
     };
 
     this.sourceNode.connect(this.processorNode);
     this.processorNode.connect(this.silentGain);
     this.silentGain.connect(this.inputCtx.destination);
+    return { sampleRate: actualRate };
   }
 
   stopMicrophone(): void {
@@ -151,7 +199,11 @@ export class VoiceAudioEngine {
 
   private ensureOutputContext(): AudioContext {
     if (!this.outputCtx || this.outputCtx.state === 'closed') {
-      this.outputCtx = new AudioContext({ sampleRate: 24000 });
+      try {
+        this.outputCtx = new AudioContext({ sampleRate: 24000 });
+      } catch {
+        this.outputCtx = new AudioContext();
+      }
       this.nextStartTime = 0;
     }
     if (this.outputCtx.state === 'suspended') {

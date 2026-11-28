@@ -13,6 +13,7 @@ import {
   estimateLiveSessionCostUsd,
   ROI_PRESETS,
 } from './roi.ts';
+import { downsampleTo16k } from '../utils/audioEngine.ts';
 
 test('stripUndefined recursively removes undefined keys while preserving sentinels and primitives', () => {
   class FakeSentinel {
@@ -145,4 +146,17 @@ test('calculatePlantRoi produces variable min/max savings and realistic Live API
 
   const liveCost = estimateLiveSessionCostUsd(10_000, 10_000);
   assert.equal(liveCost, 0.15);
+});
+
+test('downsampleTo16k preserves 16kHz input and downsamples 48kHz to 16kHz cleanly', () => {
+  const same = new Float32Array([0.1, 0.2, 0.3, 0.4]);
+  assert.equal(downsampleTo16k(same, 16000), same);
+
+  const input48k = new Float32Array(4800);
+  for (let i = 0; i < input48k.length; i++) {
+    input48k[i] = Math.sin((2 * Math.PI * 440 * i) / 48000);
+  }
+  const downsampled = downsampleTo16k(input48k, 48000);
+  assert.equal(downsampled.length, 1600);
+  assert.ok(Math.abs(downsampled[0] - input48k[0]) < 1e-5);
 });

@@ -369,14 +369,14 @@ export function App() {
       )}
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
-        {activeTab === 'voice' && (
+        <div className={activeTab === 'voice' ? '' : 'hidden'}>
           <VoiceDeskView
             inventory={inventory}
             isPreviewMode={!user}
             onCommitWorkOrder={handleCommitWorkOrder}
             onLogInteraction={handleLogInteraction}
           />
-        )}
+        </div>
         {activeTab === 'cmms' && (
           <CmmsInventoryView
             workOrders={workOrders}

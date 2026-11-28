@@ -693,6 +693,15 @@ export function attachLiveWebSocket(ws: WebSocket, retrieval: HybridRetrievalEng
           // ignore transient send errors during reconnect
         }
       }
+    } else if (msg.type === 'audio_stream_end') {
+      if (session) {
+        lifecycle?.touch();
+        try {
+          session.sendRealtimeInput({ audioStreamEnd: true });
+        } catch {
+          // ignore transient send errors during reconnect
+        }
+      }
     } else if (msg.type === 'text_turn') {
       if (session && typeof msg.text === 'string' && msg.text.trim().length > 0) {
         lifecycle?.touch();

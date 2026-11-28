@@ -326,6 +326,7 @@ export type WsClientMessage =
       }>;
     }
   | { type: 'audio'; data: string }
+  | { type: 'audio_stream_end' }
   | { type: 'text_turn'; text: string }
   | {
       type: 'inventory_sync';
