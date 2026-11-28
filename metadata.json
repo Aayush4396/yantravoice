@@ -1,6 +1,6 @@
 {
-  "name": "",
-  "description": "",
-  "requestFramePermissions": [],
+  "name": "YantraVoice",
+  "description": "Real-time voice-to-voice plant maintenance knowledge and CMMS decision copilot for factory-floor industrial terminals.",
+  "requestFramePermissions": ["microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -1,0 +1,473 @@
+{
+  "entities": {
+    "UserWorkspace": {
+      "title": "UserWorkspace",
+      "description": "Owner-scoped industrial terminal workspace root document (PII-free).",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated operator UID."
+        },
+        "terminalId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Z0-9_\\-]+$",
+          "description": "Plant-issued industrial terminal identifier (e.g., HMI-BAY-01)."
+        },
+        "plantName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Plant facility display label."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when workspace was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last workspace update."
+        }
+      },
+      "required": ["userId", "terminalId", "plantName", "createdAt", "updatedAt"]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Spare parts inventory SKU tracked in the plant CMMS ledger.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sku": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "machineId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "machineName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "binLocation": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "quantity": {
+          "type": "integer",
+          "description": "Current stock count (0 to 10000)."
+        },
+        "reorderLevel": {
+          "type": "integer",
+          "description": "Minimum stock threshold (0 to 10000)."
+        },
+        "unitCostInr": {
+          "type": "number",
+          "description": "Unit cost in INR (0 to 10000000)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["in_stock", "low_stock", "out_of_stock"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "sku",
+        "name",
+        "machineId",
+        "machineName",
+        "binLocation",
+        "quantity",
+        "reorderLevel",
+        "unitCostInr",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorkOrderDraft": {
+      "title": "WorkOrderDraft",
+      "description": "Single-use expiring CMMS draft staged prior to spoken read-back confirmation.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "draftId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "machineId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "machineName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "faultCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9_\\-]+$"
+        },
+        "partSku": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "partName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "binLocation": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "qty": {
+          "type": "integer",
+          "description": "Requested quantity (1 to 100)."
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["Normal", "High", "Critical"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending_confirmation", "committed", "cancelled", "expired", "shortfall"]
+        },
+        "sourceDocId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "sourcePageRef": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "expiresAtMs": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "draftId",
+        "callId",
+        "machineId",
+        "machineName",
+        "faultCode",
+        "partSku",
+        "partName",
+        "binLocation",
+        "qty",
+        "priority",
+        "status",
+        "sourceDocId",
+        "sourcePageRef",
+        "notes",
+        "expiresAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorkOrder": {
+      "title": "WorkOrder",
+      "description": "Committed CMMS maintenance work order or out-of-stock reorder request.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "orderNumber": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^WO-[A-Z0-9\\-]+$"
+        },
+        "draftId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "machineId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "machineName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "faultCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9_\\-]+$"
+        },
+        "partSku": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "partName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "binLocation": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "qty": {
+          "type": "integer"
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["Normal", "High", "Critical"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Open", "In Progress", "Resolved"]
+        },
+        "orderType": {
+          "type": "string",
+          "enum": ["maintenance", "reorder_request"]
+        },
+        "sourceDocId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "sourcePageRef": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "orderNumber",
+        "draftId",
+        "machineId",
+        "machineName",
+        "faultCode",
+        "partSku",
+        "partName",
+        "binLocation",
+        "qty",
+        "priority",
+        "status",
+        "orderType",
+        "sourceDocId",
+        "sourcePageRef",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InteractionLog": {
+      "title": "InteractionLog",
+      "description": "Measured live voice diagnostic session audit record with latency and token telemetry.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "languageCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 16,
+          "pattern": "^[a-zA-Z\\-]+$"
+        },
+        "machineId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "faultCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9_\\-]+$"
+        },
+        "transcriptSummary": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "assistantSummary": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "ttfaMs": {
+          "type": "number"
+        },
+        "toolLatencyMs": {
+          "type": "number"
+        },
+        "bargeInMs": {
+          "type": "number"
+        },
+        "inputTokens": {
+          "type": "integer"
+        },
+        "outputTokens": {
+          "type": "integer"
+        },
+        "estimatedCostUsd": {
+          "type": "number"
+        },
+        "outcome": {
+          "type": "string",
+          "enum": ["diagnosed", "work_order_created", "reorder_requested", "no_source_found", "abandoned"]
+        },
+        "citations": {
+          "type": "array",
+          "description": "Up to 8 grounded docId/pageRef citation strings."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "sessionId",
+        "languageCode",
+        "machineId",
+        "faultCode",
+        "transcriptSummary",
+        "assistantSummary",
+        "ttfaMs",
+        "toolLatencyMs",
+        "bargeInMs",
+        "inputTokens",
+        "outputTokens",
+        "estimatedCostUsd",
+        "outcome",
+        "citations",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserWorkspace" },
+      "description": "Owner-scoped industrial terminal workspace root (PII-free)."
+    },
+    "/users/{userId}/inventory/{sku}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Spare parts inventory ledger scoped to the authenticated operator workspace."
+    },
+    "/users/{userId}/drafts/{draftId}": {
+      "schema": { "$ref": "#/entities/WorkOrderDraft" },
+      "description": "Expiring single-use CMMS confirmation drafts before atomic commit."
+    },
+    "/users/{userId}/workOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/WorkOrder" },
+      "description": "Committed CMMS maintenance work orders and reorder requests."
+    },
+    "/users/{userId}/interactions/{interactionId}": {
+      "schema": { "$ref": "#/entities/InteractionLog" },
+      "description": "Measured voice diagnostic session logs with TTFA, Tool ms, Barge-In ms, and token cost."
+    }
+  }
+}
