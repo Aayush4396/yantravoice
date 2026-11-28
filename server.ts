@@ -5,7 +5,11 @@ import express from 'express';
 import { WebSocketServer } from 'ws';
 import { createServer as createViteServer } from 'vite';
 import { PLANT_CORPUS, INITIAL_INVENTORY_SEED } from './server/corpus.ts';
-import { getGeminiAuthMode, isGeminiConfigured } from './server/genaiClient.ts';
+import {
+  getGeminiAuthMode,
+  hasApiKeyCredentials,
+  isGeminiConfigured,
+} from './server/genaiClient.ts';
 import { HybridRetrievalEngine } from './server/retrieval.ts';
 import { runEvaluationSuite } from './server/eval/runEval.ts';
 import { attachLiveWebSocket } from './server/liveBridge.ts';
@@ -32,6 +36,7 @@ async function bootstrap() {
       phase: 1,
       geminiConfigured: isGeminiConfigured(),
       geminiAuthMode: getGeminiAuthMode(),
+      apiKeyFallbackAvailable: hasApiKeyCredentials(),
       liveModel: process.env.GEMINI_LIVE_MODEL || 'gemini-3.8-live',
       embeddingModel: process.env.GEMINI_EMBEDDING_MODEL || 'gemini-embedding-2',
       corpusDocs: PLANT_CORPUS.length,

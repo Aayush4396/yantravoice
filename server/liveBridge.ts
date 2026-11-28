@@ -12,7 +12,13 @@ import {
 import type { WebSocket } from 'ws';
 import type { WsClientMessage, WsServerMessage } from '../src/shared/types.ts';
 import { estimateLiveSessionCostUsd } from '../src/shared/roi.ts';
-import { getGeminiBundle, isGeminiConfigured } from './genaiClient.ts';
+import {
+  getClientBundlesInPriorityOrder,
+  getLiveModelCandidates,
+  isGeminiConfigured,
+  isVertexApiDisabledOrAuthError,
+  type GeminiClientBundle,
+} from './genaiClient.ts';
 import { HybridRetrievalEngine } from './retrieval.ts';
 import { CmmsDraftGuard } from './cmmsGuard.ts';
 import { LiveSessionLifecycle } from './sessionManager.ts';
@@ -130,6 +136,7 @@ interface PendingCommitCallback {
 
 export function attachLiveWebSocket(ws: WebSocket, retrieval: HybridRetrievalEngine): void {
   let session: Session | null = null;
+  let preferredBundle: GeminiClientBundle | null = null;
   let lifecycle: LiveSessionLifecycle | null = null;
   let cmmsGuard = new CmmsDraftGuard();
   let isConnecting = false;
@@ -404,190 +411,235 @@ export function attachLiveWebSocket(ws: WebSocket, retrieval: HybridRetrievalEng
     isConnecting = true;
     closeGeminiSession();
 
-    const bundle = getGeminiBundle();
     const state = lifecycle.getState();
     const resumptionHandle = isReconnect ? state.resumptionHandle ?? undefined : undefined;
+    const candidateBundles = preferredBundle
+      ? [preferredBundle]
+      : getClientBundlesInPriorityOrder();
+
+    let lastError: unknown = null;
+    let vertexFallbackReason: string | null = null;
 
     try {
-      const liveSession = await bundle.liveClient.live.connect({
-        model: bundle.liveModel,
-        config: {
-          responseModalities: [Modality.AUDIO],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName: 'Kore' },
-            },
-          },
-          systemInstruction: buildSystemInstruction(state.languageCode),
-          tools: [{ functionDeclarations: YANTRA_VOICE_TOOLS }],
-          inputAudioTranscription: {},
-          outputAudioTranscription: {},
-          contextWindowCompression: { slidingWindow: {} },
-          sessionResumption: resumptionHandle ? { handle: resumptionHandle } : {},
-        },
-        callbacks: {
-          onmessage: (message: LiveServerMessage) => {
-            if (isClosed) return;
-            lifecycle?.touch();
+      for (let bIdx = 0; bIdx < candidateBundles.length; bIdx += 1) {
+        const bundle = candidateBundles[bIdx];
+        const modelCandidates = getLiveModelCandidates(bundle.liveModel);
 
-            // Persist latest session resumption handle for seamless 10-min rollover
-            const handleUpdate = (
-              message as unknown as {
-                sessionResumptionUpdate?: { newHandle?: string; resumable?: boolean };
-              }
-            ).sessionResumptionUpdate;
-            if (handleUpdate?.newHandle) {
-              lifecycle?.updateResumptionHandle(handleUpdate.newHandle);
-            }
+        for (const liveModel of modelCandidates) {
+          let isCurrentCandidateActive = false;
 
-            // Handle graceful ~10-min WebSocket rollover (`goAway`)
-            const goAway = (message as unknown as { goAway?: { timeLeft?: string } }).goAway;
-            if (goAway) {
-              lifecycle?.recordGoAway();
-              safeSend(ws, {
-                type: 'telemetry',
-                goAwayCount: lifecycle?.getState().goAwayCount ?? 1,
-              });
-              safeSend(ws, {
-                type: 'session_notice',
-                level: 'info',
-                message: 'Live connection rollover requested by server (goAway). Resuming seamlessly…',
-              });
-              void connectLiveSession(true);
-              return;
-            }
-
-            // Usage / token telemetry
-            const usage = (
-              message as unknown as {
-                usageMetadata?: {
-                  promptTokenCount?: number;
-                  responseTokenCount?: number;
-                };
-              }
-            ).usageMetadata;
-            if (usage) {
-              if (typeof usage.promptTokenCount === 'number') {
-                totalInputTokens = Math.max(totalInputTokens, usage.promptTokenCount);
-              }
-              if (typeof usage.responseTokenCount === 'number') {
-                totalOutputTokens = Math.max(totalOutputTokens, usage.responseTokenCount);
-              }
-              safeSend(ws, {
-                type: 'telemetry',
-                inputTokens: totalInputTokens,
-                outputTokens: totalOutputTokens,
-                estimatedCostUsd: estimateLiveSessionCostUsd(totalInputTokens, totalOutputTokens),
-              });
-            }
-
-            // Server content: 24 kHz PCM audio, transcriptions, barge-in interruption
-            const content = message.serverContent;
-            if (content?.interrupted) {
-              safeSend(ws, { type: 'interrupted', serverTsMs: Date.now() });
-            }
-            if (content?.inputTranscription?.text) {
-              safeSend(ws, {
-                type: 'input_transcript',
-                text: content.inputTranscription.text,
-              });
-            }
-            if (content?.outputTranscription?.text) {
-              safeSend(ws, {
-                type: 'output_transcript',
-                text: content.outputTranscription.text,
-              });
-            }
-            for (const part of content?.modelTurn?.parts ?? []) {
-              if (part.inlineData?.data) {
-                safeSend(ws, { type: 'audio', data: part.inlineData.data });
-              }
-            }
-            if (content?.turnComplete) {
-              safeSend(ws, { type: 'turn_complete' });
-            }
-
-            // Non-blocking tool calls
-            if (message.toolCall?.functionCalls?.length) {
-              void handleToolCalls(liveSession, message);
-            }
-          },
-          onerror: (err: unknown) => {
-            if (isClosed) return;
-            const errObj = err as { message?: string; error?: { message?: string } } | null;
-            const msg =
-              err instanceof Error
-                ? err.message
-                : errObj?.message || errObj?.error?.message || 'Live transport error';
-            safeSend(ws, {
-              type: 'session_notice',
-              level: 'warning',
-              message: `Live audio transport notice: ${msg}`,
-            });
-          },
-          onclose: () => {
-            if (isClosed || isConnecting) return;
-            // Unexpected drop: attempt graceful resumption if session is still active
-            if (lifecycle && !lifecycle.checkTimeout().expired && session === liveSession) {
-              safeSend(ws, {
-                type: 'session_notice',
-                level: 'info',
-                message: 'Live connection closed unexpectedly. Reconnecting with session state…',
-              });
-              void connectLiveSession(true);
-            }
-          },
-        },
-      });
-
-      session = liveSession;
-
-      if (isReconnect) {
-        lifecycle.recordReconnection(Boolean(resumptionHandle));
-        safeSend(ws, {
-          type: 'telemetry',
-          resumptionCount: lifecycle.getState().resumptionCount,
-          goAwayCount: lifecycle.getState().goAwayCount,
-        });
-        // If handle wasn't available, inject compact state summary so context survives cleanly
-        if (!resumptionHandle) {
-          liveSession.sendClientContent({
-            turns: [
-              {
-                role: 'user',
-                parts: [{ text: lifecycle.buildFallbackRecoveryPrompt() }],
+          try {
+            const liveSession = await bundle.liveClient.live.connect({
+              model: liveModel,
+              config: {
+                responseModalities: [Modality.AUDIO],
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: { voiceName: 'Kore' },
+                  },
+                },
+                systemInstruction: buildSystemInstruction(state.languageCode),
+                tools: [{ functionDeclarations: YANTRA_VOICE_TOOLS }],
+                inputAudioTranscription: {},
+                outputAudioTranscription: {},
+                contextWindowCompression: { slidingWindow: {} },
+                sessionResumption: resumptionHandle ? { handle: resumptionHandle } : {},
               },
-            ],
-            turnComplete: false,
-          });
+              callbacks: {
+                onmessage: (message: LiveServerMessage) => {
+                  if (isClosed) return;
+                  lifecycle?.touch();
+
+                  // Persist latest session resumption handle for seamless 10-min rollover
+                  const handleUpdate = (
+                    message as unknown as {
+                      sessionResumptionUpdate?: { newHandle?: string; resumable?: boolean };
+                    }
+                  ).sessionResumptionUpdate;
+                  if (handleUpdate?.newHandle) {
+                    lifecycle?.updateResumptionHandle(handleUpdate.newHandle);
+                  }
+
+                  // Handle graceful ~10-min WebSocket rollover (`goAway`)
+                  const goAway = (message as unknown as { goAway?: { timeLeft?: string } }).goAway;
+                  if (goAway) {
+                    lifecycle?.recordGoAway();
+                    safeSend(ws, {
+                      type: 'telemetry',
+                      goAwayCount: lifecycle?.getState().goAwayCount ?? 1,
+                    });
+                    safeSend(ws, {
+                      type: 'session_notice',
+                      level: 'info',
+                      message:
+                        'Live connection rollover requested by server (goAway). Resuming seamlessly…',
+                    });
+                    void connectLiveSession(true);
+                    return;
+                  }
+
+                  // Usage / token telemetry
+                  const usage = (
+                    message as unknown as {
+                      usageMetadata?: {
+                        promptTokenCount?: number;
+                        responseTokenCount?: number;
+                      };
+                    }
+                  ).usageMetadata;
+                  if (usage) {
+                    if (typeof usage.promptTokenCount === 'number') {
+                      totalInputTokens = Math.max(totalInputTokens, usage.promptTokenCount);
+                    }
+                    if (typeof usage.responseTokenCount === 'number') {
+                      totalOutputTokens = Math.max(totalOutputTokens, usage.responseTokenCount);
+                    }
+                    safeSend(ws, {
+                      type: 'telemetry',
+                      inputTokens: totalInputTokens,
+                      outputTokens: totalOutputTokens,
+                      estimatedCostUsd: estimateLiveSessionCostUsd(
+                        totalInputTokens,
+                        totalOutputTokens
+                      ),
+                    });
+                  }
+
+                  // Server content: 24 kHz PCM audio, transcriptions, barge-in interruption
+                  const content = message.serverContent;
+                  if (content?.interrupted) {
+                    safeSend(ws, { type: 'interrupted', serverTsMs: Date.now() });
+                  }
+                  if (content?.inputTranscription?.text) {
+                    safeSend(ws, {
+                      type: 'input_transcript',
+                      text: content.inputTranscription.text,
+                    });
+                  }
+                  if (content?.outputTranscription?.text) {
+                    safeSend(ws, {
+                      type: 'output_transcript',
+                      text: content.outputTranscription.text,
+                    });
+                  }
+                  for (const part of content?.modelTurn?.parts ?? []) {
+                    if (part.inlineData?.data) {
+                      safeSend(ws, { type: 'audio', data: part.inlineData.data });
+                    }
+                  }
+                  if (content?.turnComplete) {
+                    safeSend(ws, { type: 'turn_complete' });
+                  }
+
+                  // Non-blocking tool calls
+                  if (message.toolCall?.functionCalls?.length) {
+                    void handleToolCalls(liveSession, message);
+                  }
+                },
+                onerror: (err: unknown) => {
+                  if (isClosed || !isCurrentCandidateActive) return;
+                  const errObj = err as { message?: string; error?: { message?: string } } | null;
+                  const msg =
+                    err instanceof Error
+                      ? err.message
+                      : errObj?.message || errObj?.error?.message || 'Live transport error';
+                  safeSend(ws, {
+                    type: 'session_notice',
+                    level: 'warning',
+                    message: `Live audio transport notice: ${msg}`,
+                  });
+                },
+                onclose: () => {
+                  if (isClosed || isConnecting || !isCurrentCandidateActive) return;
+                  // Unexpected drop: attempt graceful resumption if session is still active
+                  if (lifecycle && !lifecycle.checkTimeout().expired && session === liveSession) {
+                    safeSend(ws, {
+                      type: 'session_notice',
+                      level: 'info',
+                      message:
+                        'Live connection closed unexpectedly. Reconnecting with session state…',
+                    });
+                    void connectLiveSession(true);
+                  }
+                },
+              },
+            });
+
+            isCurrentCandidateActive = true;
+            session = liveSession;
+            preferredBundle = bundle;
+
+            if (isReconnect) {
+              lifecycle.recordReconnection(Boolean(resumptionHandle));
+              safeSend(ws, {
+                type: 'telemetry',
+                resumptionCount: lifecycle.getState().resumptionCount,
+                goAwayCount: lifecycle.getState().goAwayCount,
+              });
+              // If handle wasn't available, inject compact state summary so context survives cleanly
+              if (!resumptionHandle) {
+                liveSession.sendClientContent({
+                  turns: [
+                    {
+                      role: 'user',
+                      parts: [{ text: lifecycle.buildFallbackRecoveryPrompt() }],
+                    },
+                  ],
+                  turnComplete: false,
+                });
+              }
+              safeSend(ws, {
+                type: 'session_notice',
+                level: 'info',
+                message: resumptionHandle
+                  ? `Session resumed seamlessly with server handle (#${lifecycle.getState().resumptionCount}).`
+                  : `Session reconnected with compact state restore (#${lifecycle.getState().resumptionCount}).`,
+              });
+            } else {
+              safeSend(ws, {
+                type: 'session_ready',
+                sessionId: state.sessionId,
+                model: liveModel,
+                authMode: bundle.authMode,
+              });
+              if (vertexFallbackReason && bundle.authMode === 'api_key') {
+                safeSend(ws, {
+                  type: 'session_notice',
+                  level: 'info',
+                  message: `Connected via Gemini API key (${liveModel}) after Vertex AI fallback: ${vertexFallbackReason}`,
+                });
+              }
+            }
+            return;
+          } catch (err) {
+            lastError = err;
+            if (bundle.authMode === 'vertex_adc' && isVertexApiDisabledOrAuthError(err)) {
+              vertexFallbackReason =
+                err instanceof Error ? err.message : String(err ?? 'Vertex AI unavailable');
+              break; // Skip remaining Vertex models and fall back to next credential bundle
+            }
+          }
         }
-        safeSend(ws, {
-          type: 'session_notice',
-          level: 'info',
-          message: resumptionHandle
-            ? `Session resumed seamlessly with server handle (#${lifecycle.getState().resumptionCount}).`
-            : `Session reconnected with compact state restore (#${lifecycle.getState().resumptionCount}).`,
-        });
-      } else {
-        safeSend(ws, {
-          type: 'session_ready',
-          sessionId: state.sessionId,
-          model: bundle.liveModel,
-          authMode: bundle.authMode,
-        });
       }
-    } catch (err) {
-      // If handle resumption failed, retry once cleanly with compact state fallback
+
+      // All candidate bundles and models failed
       if (isReconnect && resumptionHandle) {
         lifecycle.updateResumptionHandle(null);
         isConnecting = false;
         await connectLiveSession(true);
         return;
       }
+
+      const rawMessage = lastError instanceof Error ? lastError.message : String(lastError ?? 'Unknown error');
+      const project = process.env.GOOGLE_CLOUD_PROJECT;
+      const actionableMessage = isVertexApiDisabledOrAuthError(lastError)
+        ? `Vertex AI / Agent Platform API is not enabled${project ? ` on project "${project}"` : ''}. Enable Vertex AI API in Google Cloud Console, or set GOOGLE_GENAI_USE_VERTEXAI=false in Settings > Secrets to use GEMINI_API_KEY. (${rawMessage})`
+        : `Unable to establish Gemini Live session: ${rawMessage}`;
+
       safeSend(ws, {
         type: 'session_notice',
         level: 'error',
-        message: `Unable to establish Gemini Live session: ${err instanceof Error ? err.message : String(err)}`,
+        message: actionableMessage,
       });
     } finally {
       isConnecting = false;

@@ -21,67 +21,41 @@ const FALLBACK_TEXT_MODELS = [
 
 const RECOVERABLE_STATUS_CODES = new Set([404, 429, 500, 503]);
 
-let cachedBundle: GeminiClientBundle | null = null;
+let cachedPrimaryBundle: GeminiClientBundle | null = null;
+let cachedApiKeyBundle: GeminiClientBundle | null = null;
+
+export function hasApiKeyCredentials(): boolean {
+  return Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY');
+}
 
 export function getGeminiAuthMode(): GeminiAuthMode {
   return process.env.GOOGLE_GENAI_USE_VERTEXAI === 'true' ? 'vertex_adc' : 'api_key';
 }
 
 export function isGeminiConfigured(): boolean {
-  if (getGeminiAuthMode() === 'vertex_adc') {
-    return Boolean(process.env.GOOGLE_CLOUD_PROJECT);
+  if (getGeminiAuthMode() === 'vertex_adc' && Boolean(process.env.GOOGLE_CLOUD_PROJECT)) {
+    return true;
   }
-  return Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY');
+  return hasApiKeyCredentials();
 }
 
-/**
- * Dual-mode @google/genai factory:
- * - Cloud Run / Agent Platform production: ADC via Vertex AI (`GOOGLE_GENAI_USE_VERTEXAI=true`),
- *   separate regional client (`asia-south1`) for Live API and `global` client for embeddings/text.
- * - AI Studio Preview: Server-side `process.env.GEMINI_API_KEY` (never exposed to browser).
- */
-export function getGeminiBundle(): GeminiClientBundle {
-  if (cachedBundle) return cachedBundle;
+export function isVertexApiDisabledOrAuthError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return /has not been used in project|it is disabled|Agent Platform API|aiplatform|PERMISSION_DENIED|UNAUTHENTICATED|Could not load the default credentials|code 1008|\b403\b|\b401\b/i.test(
+    msg
+  );
+}
 
-  const authMode = getGeminiAuthMode();
-  const liveLocation = process.env.GEMINI_LIVE_LOCATION || 'asia-south1';
-  const globalLocation = process.env.GEMINI_GLOBAL_LOCATION || 'global';
+export function getApiKeyBundle(): GeminiClientBundle | null {
+  if (cachedApiKeyBundle) return cachedApiKeyBundle;
+  if (!hasApiKeyCredentials()) return null;
+
+  const apiKey = process.env.GEMINI_API_KEY!;
   const liveModel = process.env.GEMINI_LIVE_MODEL || 'gemini-3.8-live';
   const embeddingModel = process.env.GEMINI_EMBEDDING_MODEL || 'gemini-embedding-2';
 
-  if (authMode === 'vertex_adc') {
-    const project = process.env.GOOGLE_CLOUD_PROJECT;
-    if (!project) {
-      throw new Error('GOOGLE_CLOUD_PROJECT is required when GOOGLE_GENAI_USE_VERTEXAI=true');
-    }
-    const liveClient = new GoogleGenAI({
-      vertexai: true,
-      project,
-      location: liveLocation,
-    });
-    const globalClient = new GoogleGenAI({
-      vertexai: true,
-      project,
-      location: globalLocation,
-    });
-    cachedBundle = {
-      authMode,
-      liveClient,
-      globalClient,
-      liveLocation,
-      globalLocation,
-      liveModel,
-      embeddingModel,
-    };
-    return cachedBundle;
-  }
-
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured in the server environment.');
-  }
-
   const liveClient = new GoogleGenAI({
+    vertexai: false,
     apiKey,
     httpOptions: {
       apiVersion: 'v1beta',
@@ -92,6 +66,7 @@ export function getGeminiBundle(): GeminiClientBundle {
   });
 
   const globalClient = new GoogleGenAI({
+    vertexai: false,
     apiKey,
     httpOptions: {
       headers: {
@@ -100,8 +75,8 @@ export function getGeminiBundle(): GeminiClientBundle {
     },
   });
 
-  cachedBundle = {
-    authMode,
+  cachedApiKeyBundle = {
+    authMode: 'api_key',
     liveClient,
     globalClient,
     liveLocation: 'ai-studio',
@@ -109,7 +84,83 @@ export function getGeminiBundle(): GeminiClientBundle {
     liveModel,
     embeddingModel,
   };
-  return cachedBundle;
+  return cachedApiKeyBundle;
+}
+
+/**
+ * Dual-mode @google/genai factory:
+ * - Cloud Run / Agent Platform production: ADC via Vertex AI (`GOOGLE_GENAI_USE_VERTEXAI=true`),
+ *   separate regional client (`asia-south1`) for Live API and `global` client for embeddings/text.
+ * - AI Studio Preview: Server-side `process.env.GEMINI_API_KEY` (never exposed to browser).
+ */
+export function getGeminiBundle(): GeminiClientBundle {
+  if (cachedPrimaryBundle) return cachedPrimaryBundle;
+
+  const authMode = getGeminiAuthMode();
+  const liveLocation = process.env.GEMINI_LIVE_LOCATION || 'asia-south1';
+  const globalLocation = process.env.GEMINI_GLOBAL_LOCATION || 'global';
+  const liveModel = process.env.GEMINI_LIVE_MODEL || 'gemini-3.8-live';
+  const embeddingModel = process.env.GEMINI_EMBEDDING_MODEL || 'gemini-embedding-2';
+
+  if (authMode === 'vertex_adc' && process.env.GOOGLE_CLOUD_PROJECT) {
+    const project = process.env.GOOGLE_CLOUD_PROJECT;
+    const liveClient = new GoogleGenAI({
+      vertexai: true,
+      project,
+      location: liveLocation,
+    });
+    const globalClient = new GoogleGenAI({
+      vertexai: true,
+      project,
+      location: globalLocation,
+    });
+    cachedPrimaryBundle = {
+      authMode,
+      liveClient,
+      globalClient,
+      liveLocation,
+      globalLocation,
+      liveModel,
+      embeddingModel,
+    };
+    return cachedPrimaryBundle;
+  }
+
+  const apiKeyBundle = getApiKeyBundle();
+  if (!apiKeyBundle) {
+    if (authMode === 'vertex_adc') {
+      throw new Error('GOOGLE_CLOUD_PROJECT is required when GOOGLE_GENAI_USE_VERTEXAI=true');
+    }
+    throw new Error('GEMINI_API_KEY is not configured in the server environment.');
+  }
+
+  cachedPrimaryBundle = apiKeyBundle;
+  return cachedPrimaryBundle;
+}
+
+/**
+ * Returns available Gemini client bundles in priority order.
+ * If Vertex ADC is primary and GEMINI_API_KEY is also present in the environment,
+ * the API-key bundle is included as an automatic secondary fallback when Vertex / Agent Platform
+ * API is disabled or unauthenticated on the target Cloud project.
+ */
+export function getClientBundlesInPriorityOrder(): GeminiClientBundle[] {
+  const bundles: GeminiClientBundle[] = [];
+  const primary = getGeminiBundle();
+  bundles.push(primary);
+
+  if (primary.authMode === 'vertex_adc') {
+    const fallbackApiKey = getApiKeyBundle();
+    if (fallbackApiKey) {
+      bundles.push(fallbackApiKey);
+    }
+  }
+  return bundles;
+}
+
+export function getLiveModelCandidates(primaryModel: string): string[] {
+  const list = [primaryModel, 'gemini-3.8-live'];
+  return Array.from(new Set(list.filter(Boolean)));
 }
 
 function extractStatusCode(err: unknown): number | null {
@@ -124,38 +175,50 @@ function extractStatusCode(err: unknown): number | null {
 
 /**
  * Resilient text generation helper with automated fallback ladder across
- * recoverable errors (503, 429, 404, 500).
+ * recoverable errors (503, 429, 404, 500) and Vertex-to-API-key auth fallback.
  */
 export async function generateContentWithFallback(
   contents: string,
   systemInstruction?: string
 ): Promise<{ text: string; modelUsed: string }> {
-  const { globalClient } = getGeminiBundle();
+  const bundles = getClientBundlesInPriorityOrder();
   let lastError: unknown;
 
-  for (const model of FALLBACK_TEXT_MODELS) {
-    try {
-      const response = await globalClient.models.generateContent({
-        model,
-        contents,
-        config: systemInstruction ? { systemInstruction } : undefined,
-      });
-      return {
-        text: response.text ?? '',
-        modelUsed: model,
-      };
-    } catch (err) {
-      lastError = err;
-      const status = extractStatusCode(err);
-      if (status !== null && RECOVERABLE_STATUS_CODES.has(status)) {
-        continue;
+  for (let bIdx = 0; bIdx < bundles.length; bIdx += 1) {
+    const { globalClient } = bundles[bIdx];
+    let shouldTryNextBundle = false;
+
+    for (const model of FALLBACK_TEXT_MODELS) {
+      try {
+        const response = await globalClient.models.generateContent({
+          model,
+          contents,
+          config: systemInstruction ? { systemInstruction } : undefined,
+        });
+        return {
+          text: response.text ?? '',
+          modelUsed: model,
+        };
+      } catch (err) {
+        lastError = err;
+        if (bIdx < bundles.length - 1 && isVertexApiDisabledOrAuthError(err)) {
+          shouldTryNextBundle = true;
+          break;
+        }
+        const status = extractStatusCode(err);
+        if (status !== null && RECOVERABLE_STATUS_CODES.has(status)) {
+          continue;
+        }
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/NOT_FOUND|UNAVAILABLE|RESOURCE_EXHAUSTED|INTERNAL/i.test(msg)) {
+          continue;
+        }
+        throw err;
       }
-      // Also continue on model-not-found text errors
-      const msg = err instanceof Error ? err.message : String(err);
-      if (/NOT_FOUND|UNAVAILABLE|RESOURCE_EXHAUSTED|INTERNAL/i.test(msg)) {
-        continue;
-      }
-      throw err;
+    }
+
+    if (!shouldTryNextBundle) {
+      break;
     }
   }
 
@@ -165,37 +228,51 @@ export async function generateContentWithFallback(
 }
 
 /**
- * Computes a 768-dimensional embedding via gemini-embedding-2 (with fallback to gemini-embedding-001).
+ * Computes a 768-dimensional embedding via gemini-embedding-2 (with fallback to gemini-embedding-001
+ * and automatic Vertex-to-API-key fallback).
  * Returns null if API key/ADC is unavailable so caller can cleanly degrade to lexical scoring.
  */
 export async function computeEmbedding768(text: string): Promise<number[] | null> {
   if (!isGeminiConfigured()) return null;
-  const { globalClient, embeddingModel } = getGeminiBundle();
-  const candidates = [embeddingModel, 'gemini-embedding-001'];
+  const bundles = getClientBundlesInPriorityOrder();
 
-  for (const model of candidates) {
-    try {
-      const result = await globalClient.models.embedContent({
-        model,
-        contents: text,
-        config: {
-          outputDimensionality: 768,
-        },
-      });
-      const values = result.embeddings?.[0]?.values;
-      if (Array.isArray(values) && values.length > 0) {
-        return values;
+  for (let bIdx = 0; bIdx < bundles.length; bIdx += 1) {
+    const { globalClient, embeddingModel } = bundles[bIdx];
+    const candidates = Array.from(new Set([embeddingModel, 'gemini-embedding-001']));
+    let shouldTryNextBundle = false;
+
+    for (const model of candidates) {
+      try {
+        const result = await globalClient.models.embedContent({
+          model,
+          contents: text,
+          config: {
+            outputDimensionality: 768,
+          },
+        });
+        const values = result.embeddings?.[0]?.values;
+        if (Array.isArray(values) && values.length > 0) {
+          return values;
+        }
+      } catch (err) {
+        if (bIdx < bundles.length - 1 && isVertexApiDisabledOrAuthError(err)) {
+          shouldTryNextBundle = true;
+          break;
+        }
+        const status = extractStatusCode(err);
+        const msg = err instanceof Error ? err.message : String(err);
+        if (
+          (status !== null && RECOVERABLE_STATUS_CODES.has(status)) ||
+          /NOT_FOUND|UNAVAILABLE|RESOURCE_EXHAUSTED|not supported/i.test(msg)
+        ) {
+          continue;
+        }
+        return null;
       }
-    } catch (err) {
-      const status = extractStatusCode(err);
-      const msg = err instanceof Error ? err.message : String(err);
-      if (
-        (status !== null && RECOVERABLE_STATUS_CODES.has(status)) ||
-        /NOT_FOUND|UNAVAILABLE|RESOURCE_EXHAUSTED|not supported/i.test(msg)
-      ) {
-        continue;
-      }
-      return null;
+    }
+
+    if (!shouldTryNextBundle) {
+      break;
     }
   }
   return null;

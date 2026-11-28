@@ -4,6 +4,7 @@ import { HybridRetrievalEngine, cosineSimilarity } from './retrieval.ts';
 import { CmmsDraftGuard, DRAFT_TTL_MS } from './cmmsGuard.ts';
 import { LiveSessionLifecycle, IDLE_TIMEOUT_MS, MAX_SESSION_MS } from './sessionManager.ts';
 import { runEvaluationSuite } from './eval/runEval.ts';
+import { getLiveModelCandidates, isVertexApiDisabledOrAuthError } from './genaiClient.ts';
 
 // Deterministic offline embedder for fast, repeatable unit tests
 const mockEmbedder = async (text: string): Promise<number[]> => {
@@ -193,4 +194,21 @@ test('cosineSimilarity handles identical, orthogonal, and zero vectors', () => {
   assert.equal(cosineSimilarity([1, 0], [1, 0]), 1);
   assert.equal(cosineSimilarity([1, 0], [0, 1]), 0);
   assert.equal(cosineSimilarity([0, 0], [1, 1]), 0);
+});
+
+test('genaiClient: detects Vertex/Agent Platform disabled API errors and deduplicates live models', () => {
+  assert.equal(
+    isVertexApiDisabledOrAuthError(
+      new Error(
+        'Live connection closed before setup completed (code 1008): Agent Platform API has not been used in project supple-cubist-509809-h4 before or it is disabled.'
+      )
+    ),
+    true
+  );
+  assert.equal(isVertexApiDisabledOrAuthError(new Error('Network timeout')), false);
+  assert.deepEqual(getLiveModelCandidates('gemini-3.8-live'), ['gemini-3.8-live']);
+  assert.deepEqual(getLiveModelCandidates('gemini-3.8-live-extended-thinking'), [
+    'gemini-3.8-live-extended-thinking',
+    'gemini-3.8-live',
+  ]);
 });
