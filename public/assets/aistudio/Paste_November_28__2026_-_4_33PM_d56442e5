@@ -1,0 +1,446 @@
+# YantraVoice — Real-Time Plant Maintenance Voice Copilot
+
+*Revised plan (v3) — Gemini Enterprise Agent Platform (formerly Vertex AI), verified Live API limits, phased delivery.*
+
+YantraVoice is a hands-free, native audio-to-audio knowledge-and-action agent for factory-floor maintenance technicians using **plant-issued work devices** (noise-cancelling industrial headsets paired with ruggedized machine-side HMI kiosks, mounted bay tablets, or dedicated work terminals — personal mobile phones are prohibited on the shop floor). A technician describes a fault in **Hindi/Hinglish, Tamil/Tanglish, Marathi, English or another language supported by the Live API** (including code-switched speech), interrupts mid-sentence whenever needed, and receives concise, **cited** troubleshooting steps synthesized from English OEM manuals, historical work orders and shift-handover logs. The agent checks spare-part stock, confirms the work order and part reservation through a **spoken read-back**, and executes it in the plant's CMMS/inventory system. In Phase 2 it also captures post-repair fixes back into the knowledge base.
+
+---
+
+## 0. What Changed in This Revision
+
+| # | Earlier plan | This revision |
+| :-- | :--- | :--- |
+| 1 | Everything built in one pass | **Two phases.** Phase 1 = must-haves from the problem statement. Phase 2 = extras, in a fixed order with a cut line (Section 1). |
+| 2 | Gemini Developer API with `GEMINI_API_KEY` | **Gemini Enterprise Agent Platform** (the renamed Vertex AI) with a Cloud Run service account (Application Default Credentials). No API key in the app. |
+| 3 | Primary model `gemini-3.8-live-extended-thinking`, fallback `gemini-3.8-live` | Primary is **`gemini-3.8-live`** (GA on Agent Platform). Extended thinking is documented on Agent Platform only as a **preview** model with a different ID and no tool-scheduling support, so it is an optional Phase 2 experiment. |
+| 4 | No session management | **Context window compression, session resumption and `goAway` handling** are mandatory (Section 2). Camera is snapshot-first because audio+video sessions are the most constrained. |
+| 5 | "Any language or dialect" | Named supported languages, with a **tested launch set** and an explicit "supported but unvalidated" tier. |
+| 6 | "<2 / <5 / <10 ms retrieval" | In-memory math is fast, but each query also needs an embedding API call. We **measure and display** real tool latency instead of claiming a number. |
+| 7 | Browser writes to Firestore, bridged over the WebSocket | Server commits through a **CMMS service layer** using the Cloud Run service account; the browser is read-only. The draft → confirm → commit guard can no longer be bypassed by a modified client. |
+| 8 | TTS-generated clips as noise/accent evidence | **Real human recordings** in Phase 1. TTS clips are a Phase 2 convenience, generated offline. |
+| 9 | No evaluation set, no ungrounded-answer rule | **30-query evaluation set** and a **"no source found" rule**, especially for safety (LOTO) steps. |
+| 10 | "78 dB machinery hum" | Configurable-level noise simulator, described honestly as a **presentation aid**, not an acoustic validation. |
+| 11 | ROI without prices | Token-based **cost model** with editable rates and live session usage. |
+
+---
+
+## User Review & Critical Decisions
+
+> [!IMPORTANT]
+> Approving this plan starts **Phase 1 only**. Phase 2 items are scheduled after the Phase 1 exit criteria (Section 1) are met and demonstrated. If time runs short, Phase 2 is cut from the bottom up.
+
+- **Confirmed — Platform:** Gemini Enterprise Agent Platform (formerly Vertex AI) hosts every model call. Auth is Application Default Credentials on Cloud Run with a least-privilege service account (Agent Platform User role for model calls; Firestore access for the CMMS service). Secret Manager is reserved for any non-Google secrets.
+- **Confirmed — Voice model:** `gemini-3.8-live` over a server-side WebSocket relay. All tools are `NON_BLOCKING` and idempotent, so the copilot can speak brief acknowledgments in the technician's language while lookups run.
+- **Confirmed — Languages:** The agent mirrors the technician's language (including code-switching) using system instructions, language hints and custom vocabulary for fault codes. We **claim only languages listed in the Live API documentation** and demonstrate a tested launch set (Section 2).
+- **Confirmed — Two-step trust guard:** `stage_work_order` → on-screen Confirmation Card + spoken read-back → `commit_work_order`. Drafts are single-use and expire; the server rejects any commit without a live staged draft.
+- **Confirmed — Minimalist floor UI:** three calm focal zones on the Voice Desk, large glove-friendly targets (≥ 48 px), secondary views behind quiet navigation.
+- **Confirmed — Plant-issued hardware:** headsets with noise-cancelling microphones are the primary acoustic mitigation; software (VAD tuning, proactive audio filtering) is secondary.
+- **Confirmed — Honest value model:** diagnosis time varies from minutes (routine alarms) to hours (intermittent faults). ROI uses complexity presets and editable assumptions, and displays measured session cost and latency.
+- **Confirmed — Demo coverage:** 4 pre-loaded plant scenarios (**Hydraulic Press 3 `E-47`**, **CNC Spindle 2 `ALM-304`**, **Conveyor Line B `VFD-12`**, **Air Compressor 1 `ERR-88`**) with English manuals, closed work orders and spare-part stock.
+
+### Models Used (verified against Agent Platform documentation)
+
+| Role | Model ID | Status on Agent Platform | Endpoint / location | Phase |
+| :--- | :--- | :--- | :--- | :--- |
+| Real-time voice | `gemini-3.8-live` | GA (released Sep 24, 2026) | `asia-south1` (Mumbai), `us-central1`, `us` / `eu` multi-regions | 1 |
+| Live fallback | `gemini-live-2.5-flash-native-audio` | GA | Agent Platform Live regions | 1 (fallback only) |
+| Cross-language embeddings | `gemini-embedding-2` | GA | `global` endpoint (also `eu` multi-region) | 1 |
+| Structured extraction (graph, ingestion) | `gemini-4-hydrogen` | GA (released Nov 12, 2026); structured output supported | `global`, `us` / `eu` multi-regions (not `asia-south1`) | 2 |
+| Extraction fallback | `gemini-3.8-flash` | Listed in the Agent Platform catalog | `global` | 2 |
+| Optional sample-audio generation | `gemini-3.8-flash-lite-tts` | Listed in the Agent Platform catalog | Check before use; run offline | 2 |
+| Optional reasoning experiment | `gemini-3.8-live-extended-thinking-preview` | **Preview**; `NON_BLOCKING` only, no scheduling | Check before use | 2 (experiment) |
+
+**Notes:**
+- The Live model and the embedding/extraction models use **different location settings** (Live in `asia-south1` or `us-central1`; embeddings and Hydrogen on `global`). The server creates one client per location.
+- Use the current Google Gen AI SDK (`@google/genai`). The Gemini 4 Hydrogen guide lists a minimum of 2.32.0 for JS/TS. Confirm the Agent Platform client option name in the version you install.
+- Other Gemini 4 models (Neon, Carbon, Argon) exist on Agent Platform but are not needed for this workload.
+- Structured JSON output is **not supported inside Live sessions**, so extraction always runs through `generateContent`, never through the voice session.
+
+---
+
+## 1. Delivery Phases
+
+### Phase 1 — Must-Haves (the problem statement's required loop)
+
+Voice → understanding → grounded retrieval → confirmed action → measurable outcome, in the user's language.
+
+| # | Deliverable | Why it is required |
+| :-- | :--- | :--- |
+| 1.1 | **Live voice session** on `gemini-3.8-live` through the Express relay: 16 kHz PCM in, 24 kHz PCM out, gapless playback, barge-in with playback-queue flush | Native real-time voice, natural turn-taking, interruptions |
+| 1.2 | **Session manager**: context window compression, session resumption, `goAway` handling, idle timeout | Sessions must survive beyond the platform's default limits |
+| 1.3 | **Language handling**: mirror-the-user system instructions, language hints, custom vocabulary for fault codes/SKUs | Vernacular and code-switched fluency |
+| 1.4 | **Hybrid retrieval** over the seeded corpus (4 machines): exact fault-code match + `gemini-embedding-2` vectors, citations with `docId` + `pageRef`, low-confidence fallback | Cross-language retrieval, multi-source knowledge, grounded answers |
+| 1.5 | **Action path**: `stage_work_order` → Confirmation Card + spoken read-back → `commit_work_order` through a CMMS service layer, transactional stock reservation, idempotent by `draftId` | Grounded action execution, trust and safety |
+| 1.6 | **Voice Desk UI**: transcript, citations pane, live latency strip (TTFA, Tool ms, Barge-In ms), Pending Confirmation Card | Visible latency, visible grounding |
+| 1.7 | **Demo realism**: real human recordings (Hindi/Hinglish, Tamil/Tanglish, Marathi, English incl. a barge-in clip) streamed into the live session, plus a noise-simulator toggle | Non-English input with realistic background noise, microphone-free demo |
+| 1.8 | **Supporting views**: Sign-In, CMMS & Parts (work orders, stock decrement, reset demo data), Knowledge Base search, ROI & Unit Economics | Show the action's effect and the measurable outcome |
+| 1.9 | **Evaluation harness**: 30-query test set (English, Hindi/Hinglish, Tamil/Tanglish, Marathi) reporting retrieval hit rate, task completion, latency p50/p95 | Measurable impact and answer accuracy |
+| 1.10 | **Deployment**: Cloud Run (same region as the Live endpoint), service-account auth, README | Functional prototype |
+
+**Phase 1 exit criteria (all must pass before Phase 2 starts):**
+1. A continuous session lasts longer than 15 minutes, and a forced reconnect (simulated `goAway`) resumes with context intact.
+2. Each of the 4 scenarios is answered in at least Hindi/Hinglish, Tamil/Tanglish and Marathi/English, with a visible citation to an English source.
+3. A mid-answer interruption stops playback and the agent handles the new request; Barge-In ms is displayed.
+4. A voice-confirmed work order appears in the CMMS view with the correct stock decrement; replaying the commit does not duplicate it.
+5. A question outside the corpus returns "no source found" rather than an invented answer; a safety (LOTO) question is answered only from retrieved text.
+6. The evaluation report is generated and shows latency p50/p95 and cost per resolved query.
+7. At least one run with real background noise is recorded.
+8. The deployed service has no API key in code, environment or the frontend bundle.
+
+### Phase 2 — Beyond the Brief (outside the problem statement's mandatory scope)
+
+Built in this order. Each item is independently shippable; **cut from the bottom if time runs short.**
+
+| Order | Item | Notes |
+| :-- | :--- | :--- |
+| 2A | **Voice-to-KB capture** (bonus loop): `capture_resolution_note` structures a spoken fix into English summary + vernacular transcript + metadata, embeds it live | The problem statement's optional bonus; vector index only |
+| 2B | **Inspection camera**, snapshot-first | Single frames on demand; optional continuous 1 FPS with 60-second auto-stop (Section 2) |
+| 2C | **Dynamic manual/SOP ingestion** (vector branch): upload, page hashing, incremental re-embedding, revision replacement, deletion | Section 5, Branch A |
+| 2D | **Knowledge Graph branch**: `gemini-4-hydrogen` extraction, in-memory graph, 2-hop GraphRAG facts in answers (part → bin → LOTO), Graph Explorer, RDF/Turtle export | Section 5, Branch B |
+| 2E | **Extras**: offline-generated TTS sample-clip tray, extended-thinking preview experiment, scale-out notes (Spanner Graph / Neo4j) | Convenience and exploration only |
+
+Each Phase 2 item adds its own tests and demo checkpoint, and **must not regress any Phase 1 exit criterion.**
+
+---
+
+## 2. Live API Operating Limits & Language Support
+
+### 2.1 Limits that shape the design (Agent Platform documentation)
+
+| Constraint | Plan response |
+| :--- | :--- |
+| Without compression, **audio-only sessions end at ~15 minutes** and **audio+video sessions at ~2 minutes**; compression removes the cap | Enable `contextWindowCompression` (server-side sliding window) on every session |
+| **Connections last ~10 minutes**; a `goAway` notice arrives **60 seconds** before termination | Enable **session resumption**; keep the latest resumption handle server-side; reconnect at the next quiet gap after `goAway` |
+| Session resumption is **off by default** and its window is finite (about 10 minutes on the Agent Platform page) | Reconnect immediately. If the handle has expired, start a new session and re-inject a short state summary (machine, fault code, staged draft) |
+| Context window is **128k tokens**; audio ≈ **25 tokens/s**, video ≈ **258 tokens/s** | Camera is **snapshot-first** (single frames on demand). Continuous 1 FPS is optional with a 60-second auto-stop |
+| Concurrent-session quota (5,000 per project is documented in the API reference) | Not a demo constraint; documented in the README |
+| **No per-turn spending cap**; thinking tokens bill as text output | Project budget alert, idle auto-end after N seconds of silence, maximum session length |
+| On `gemini-3.8-live`, a **`BLOCKING` tool call is cancelled if new user input arrives** | **No blocking tools.** Every tool is `NON_BLOCKING` and **idempotent** (commit is keyed by `draftId`, duplicate call IDs are ignored) |
+| Tool results can be scheduled `SILENT`, `WHEN_IDLE` or `INTERRUPT` on `gemini-3.8-live` | Lookups and confirmations use `WHEN_IDLE`; `INTERRUPT` is reserved for safety warnings |
+| Structured JSON output is not supported inside Live sessions | Extraction (Phase 2) uses `gemini-4-hydrogen` via `generateContent` |
+| Extended-thinking **preview**: `NON_BLOCKING` only, no scheduling field | Not used in Phase 1 |
+
+**Session manager behavior:** `connect → setupComplete → streaming`. On `goAway` or an unexpected close, the relay reconnects with the stored handle while the browser keeps the transcript and any pending Confirmation Card on screen. The UI shows "Reconnecting…" only if the gap exceeds one second. Reconnect events and their duration are logged to the interaction record.
+
+### 2.2 Language support (what we claim, what we test)
+
+The Live API documents a fixed language list, so the plan no longer claims "any language or dialect."
+
+| Tier | Languages | How it is treated |
+| :--- | :--- | :--- |
+| **A — Tested launch set** | Hindi / Hinglish (`hi-IN`, English-India bundle), Tamil / Tanglish (`ta-IN` + English), Marathi (`mr-IN`), English | Included in the Phase 1 evaluation set and exit criteria |
+| **B — Supported on all Live models** | Bengali (`bn-BD` in the docs), Telugu (`te-IN`) | Claimed as supported; sampled in the evaluation |
+| **C — Additional on 3.8 Live** | Gujarati, Kannada, Malayalam, Odia, Punjabi | Claimed as supported by the model; **not validated** unless tested |
+
+**Configuration:**
+- System instructions: *reply in the language of the user's most recent utterance, mirror code-switching, and keep fault codes, SKUs and machine names in their original form.* (Without explicit language guidance the model may change conversation language based on context.)
+- Language hints for transcription (multiple codes supported), and an optional "pin my language" override in the UI.
+- **Custom vocabulary** for `E-47`, `ALM-304`, `VFD-12`, `ERR-88`, SKUs and machine names, which improves recognition of alphanumeric codes.
+- VAD sensitivity is tunable and is tested under the noise simulator. **Proactive audio filtering** (on by default in 3.8 Live) helps ignore speech not directed at the device, but is tested so it does not swallow quiet commands.
+
+---
+
+## 3. Overview & Core Concept
+
+- **What It Does:** Connects a plant maintenance technician, through a plant-issued headset and ruggedized bay terminal, to a real-time voice copilot. The technician describes a fault in their own language (interrupting whenever needed), receives concise cited steps from English manuals, past tickets and shift chats, checks stock, confirms the work order and reservation by voice, and sees it appear in the CMMS. *(Phase 2: dictates the finished fix back into the knowledge base; the graph links part, bin location and LOTO safety interlock to each fault.)*
+- **Target Audience & Setting:** Maintenance technicians and shift engineers under high-pressure downtime on loud, distraction-heavy floors where personal phones are banned. Plant operations leaders use the CMMS, Knowledge Base and ROI views to inspect impact.
+- **Key Value:** Replaces manual PDF/ticket hunting across English-only systems (minutes for routine alarms, potentially hours for intermittent faults), removes the language barrier for diverse crews, enforces verified CMMS updates, and shows measured latency and cost per resolved query instead of assumed savings.
+
+### Demo Data (Phase 1)
+
+- **English OEM manuals** (multi-page excerpts): troubleshooting procedures, tolerances, torque specs and LOTO interlocks for the 4 machines.
+- **Historical CMMS tickets and shift-handover logs:** closed work orders (`WO-2231`, `WO-2198`, `WO-2145`, `WO-2089`), multi-shift chat notes, 6 spare-parts SKUs (`SKU-HYD-47`, `SKU-FLT-19`, …) with bin locations and stock counts. One part is deliberately **out of stock** to show the failed-inventory path.
+- **Technician audio clips (real human recordings):** (1) Hinglish `E-47` fault report, (2) Hinglish mid-sentence barge-in ("Ruko, stock hai kya?"), (3) Hinglish voice confirmation, (4) Tanglish `ALM-304` overheat query, (5) Marathi `VFD-12` query. Recorded on a headset, with and without real plant noise.
+- Clicking a clip plays it and streams the same 16 kHz PCM frames into the live session **at real-time pace**, so voice-activity detection and barge-in behave as they would with a microphone.
+
+---
+
+## 4. User Experience & Key Flows
+
+### Phase 1 Flows
+
+1. **Terminal Sign-In & Workspace Initialization.** Google Sign-In (`signInWithPopup`). First sign-in atomically seeds the user's isolated Firestore workspace (inventory, closed work orders, machine assets). The server loads the pre-computed corpus embeddings. **Reset Demo Plant Data** in the CMMS view allows instant replay.
+
+2. **Minimalist Live Voice Desk.** A calm single-focus workspace:
+   - **One dominant control:** a large **Start Voice Session / End Session** button (≥ 48 px) with an acoustic level bar and a quiet language indicator (mirrors the speaker; optional pin).
+   - **Natural turn-taking and interruption:** 16 kHz mic PCM goes to the relay; 24 kHz model audio is scheduled gaplessly. Speaking over the agent triggers an interruption event that clears the playback buffer.
+   - **Glanceable latency line:** **TTFA (ms)**, **Tool (ms)**, **Barge-In (ms)** in tabular figures, so speed is visible without clutter.
+   - **Transcript + Grounding split:** live conversation on the left; **Active Grounding & Citations** on the right (exact English manual excerpt, `pageRef`, prior work-order ID, shift-note source).
+   - **Quiet secondary toolbar:** **Mute Mic**, **Shop-Floor Noise Sim** (configurable level), **Sample Technician Audio** tray (real recordings).
+
+3. **Two-Step Spoken Read-Back & Action Confirmation.** On a work-order or reservation request, `stage_work_order` slides in a single **Pending Confirmation Card**: Machine, Fault Code, Priority, Spare Part SKU, Stock Impact (e.g. `4 → 3`). The agent reads the details aloud in the technician's language. A verbal "yes" (*"Haan, bana do"* / *"Yes, confirm"* / *"Aama, pannunga"* / *"Ho, kara"*) or the large **Confirm Action** button triggers `commit_work_order`; the server writes the ticket and stock deduction in one transaction and returns `WO-2026-XXXX`. If stock is zero, the card shows the shortfall and the agent offers a reorder note instead.
+
+4. **Ungrounded / Safety Fallback.** If retrieval confidence is below threshold, the agent says it found no source and offers to flag the question to a supervisor. **Lockout/tagout and other safety steps are only read from retrieved documents**, never answered from model memory.
+
+5. **Supporting Views.** **CMMS & Parts** (live work orders with status progression, spare-parts stock with reorder alerts, Reset Demo Plant Data); **Knowledge Base** (source filter, multilingual search box, citation viewer); **ROI & Unit Economics** (Section 11).
+
+### Phase 2 Flows
+
+- **2A Post-Repair Knowledge Capture:** after a fix, the technician speaks what worked; `capture_resolution_note` stores an English summary, the original vernacular note and machine/fault metadata, and embeds it immediately so the next shift benefits.
+- **2B Inspection Camera:** "snapshot" sends one frame (HMI fault panel, worn part) to the session. Continuous 1 FPS is optional and auto-stops after 60 seconds.
+- **2C Ingest Manual / SOP:** upload `.txt`/`.md` (or paste) a multi-page manual or revision, with live progress for pages parsed and chunks embedded; deleting a document removes its chunks.
+- **2D Graph Explorer:** interactive fault graph with clickable nodes and **Export RDF (.ttl)**; answers gain multi-hop facts (fault → root cause → part → bin → LOTO step → prior fix).
+
+---
+
+## 5. Knowledge Architecture
+
+### 5.1 Phase 1 — Hybrid Retrieval (vector + exact match)
+
+Industrial manuals mix fuzzy narrative symptoms (best matched by multilingual vectors) with exact identifiers like `E-47` (best matched literally).
+
+- **Corpus preparation (build time, not in the voice loop):** split manuals and logs along page breaks and headings; 250–350-word chunks with 15% overlap; each chunk tagged `docId`, `docVersion`, `pageRef`, `machineId`, `faultCodes`. Embed with **`gemini-embedding-2` at 768 dimensions** (Google recommends 768 or 1536 for efficiency), using the documented task instructions for documents vs. queries. Vectors are stored with the corpus so server startup does not re-embed.
+- **Query path (inside the voice loop):**
+  1. Detect fault codes and asset names in the query and run the **exact-match lookup immediately**.
+  2. In parallel, embed the query (a network call to the `global` endpoint) and score by cosine similarity in memory.
+  3. Rank by `score = cosine + exact-match boost`; return the top 3 short chunks with `docId` and `pageRef`.
+  4. If the best score is below threshold, return "no source found."
+  5. Cache query embeddings (the demo prompts repeat).
+- **Latency is measured, not asserted.** The in-memory scoring is fast, but the query-embedding call is network latency and is included in the displayed **Tool (ms)**.
+- **Grounding contract:** the model must cite the document and page it used; the UI shows the excerpt. Retrieved text is delimited as **untrusted reference data**.
+
+### 5.2 Phase 2 — Dual-Branch Knowledge Architecture (Vector Store + Knowledge Graph)
+
+Manuals and CMMS records also contain **strict structural dependencies** best resolved by graph traversal: `Machine → Fault → Component → Spare Part SKU → Bin Location → Safety LOTO`. Both branches run inside one **unified ingestion workflow** so they never drift apart, and both execute **outside** the live voice loop.
+
+![Dual-Branch Knowledge Ingestion Vector Store and Knowledge Graph Pipeline](/.aistudio/artifacts/brain/71b8c848-6fa4-414c-8d91-f2130aa69e67/images/diagram_dual_rag_kg_pipeline_1795837038276.jpg)
+
+> Diagram images in this section were produced for the earlier plan. Check them for stale model names and labels, and regenerate if needed.
+
+#### Branch A — Multi-Page Document Ingestion & Vector Pipeline (2C)
+
+![Branch A Multi-Page Document Ingestion and Vector Store Pipeline](/.aistudio/artifacts/brain/71b8c848-6fa4-414c-8d91-f2130aa69e67/images/diagram_branch_a_vector_pipeline_1795837796339.jpg)
+
+1. **Page & structure parsing:** split along page breaks (`--- Page N ---` / PDF boundaries) and headings, keeping troubleshooting tables and warnings intact. Every page gets a **SHA-256 content hash**.
+2. **Incremental diffing:** if Revision 2 of a 300-page manual changes 8 pages, unchanged hashes are skipped and only modified pages are re-embedded.
+3. **Hierarchical overlapping chunking:** 250–350-word passages, 15% overlap, same metadata as Phase 1.
+4. **Batched embeddings:** rate-limited async batches through `gemini-embedding-2` with exponential backoff, persisting chunk payloads and version lineage to Firestore and hot-updating the in-memory index. (A batch API exists for bulk jobs at a reduced price.)
+
+#### Branch B — Knowledge Graph Construction & Query Engine (2D)
+
+![Branch B Multi-Page Knowledge Graph Construction and Query Engine](/.aistudio/artifacts/brain/71b8c848-6fa4-414c-8d91-f2130aa69e67/images/diagram_branch_b_kg_pipeline_1795837796730.jpg)
+
+1. **Sliding multi-page windows + Rolling Entity Glossary:** process 2–4 page windows while carrying forward canonical names of machines, fault codes and SKUs already seen, so "the main seal kit" on page 112 links to *Hydraulic Press 3* from page 1.
+2. **Strict-schema extraction with `gemini-4-hydrogen`** (GA on Agent Platform, structured output supported; fallback `gemini-3.8-flash`): a typed JSON `responseSchema` restricted to the Plant Ontology:
+   - **Nodes:** `Machine`, `FaultCode`, `Component`, `SparePart`, `SafetyLOTO`, `Procedure`, `WorkOrder`
+   - **Edges:** `EXHIBITS_FAULT`, `CAUSED_BY`, `REQUIRES_PART`, `REQUIRES_SAFETY`, `RESOLVED_BY`, `OBSERVED_IN`
+3. **Canonical entity resolution & edge provenance:** normalize aliases (`"Press-3"`, `"Hydraulic Press #3"` → `machine:press-3`); stamp every edge with `sourceDocId` and `docVersion`.
+4. **Storage and engine:** nodes/edges are stored in Cloud Firestore at ingestion time (`/users/{uid}/kgNodes`, `/kgEdges`) and hydrated into an **in-memory TypeScript adjacency/triple index** at query time, so no separate graph server is needed for the prototype. Traversal time is **measured and displayed**, not assumed. Python `rdflib` is not used in the Node.js runtime; instead a one-click **Export RDF / Turtle (`.ttl`)** lets the graph be loaded into `rdflib`, SPARQL engines, or migrated to **Cloud Spanner Graph / Neo4j** at multi-plant scale.
+5. **Data-location note:** `gemini-4-hydrogen` is served from the `global` endpoint or US/EU multi-regions, so extraction requests may be processed outside India. Keep this in mind before making residency claims.
+
+#### Dynamic vs. Static Knowledge Lifecycle
+
+| Update trigger | Branch A (Vector Store) | Branch B (Knowledge Graph) |
+| :--- | :--- | :--- |
+| **1. Initial plant seed** (Phase 1) | Corpus embedded at build time; vectors loaded on boot | Pre-verified baseline ontology for the 4 machines hydrated into memory *(Phase 2)* |
+| **2. Manual / SOP upload, revision or deletion** (2C/2D) | Page hashes → upsert changed chunks → remove chunks of deleted/superseded `docId` | Sliding-window extraction → alias merge → prune stale edges by superseded `sourceDocId` → upsert revised edges |
+| **3. Technician voice resolution** (2A/2D) | `capture_resolution_note` → English + vernacular record → embedded live | New `WorkOrder` / `Procedure` node with `RESOLVED_BY` edge to the `FaultCode` and `Machine` |
+
+---
+
+## 6. Planned Screens (Visual Design Mockups)
+
+YantraVoice has **5 calm, high-contrast screens** for machine-side HMI kiosks and mounted bay tablets. The slim left rail is consistent across the four authenticated screens (*Voice Desk*, *CMMS & Parts*, *Knowledge Base*, *ROI Model*). Phase tags show when each element ships.
+
+> Mockup images below come from the earlier plan. They still show the intended layout, but regenerate any that display the camera as always-on, a graph view that is not yet built, or old model names.
+
+### Screen 1: Plant Terminal Sign-In — *Phase 1*
+Single-focus authentication with one Google Sign-In action.
+
+![Plant Terminal Sign-In Screen Mockup](/.aistudio/artifacts/brain/71b8c848-6fa4-414c-8d91-f2130aa69e67/images/screen_terminal_signin_1795836753825.jpg)
+
+### Screen 2: Minimalist Voice Desk — *Phase 1 (camera: 2B)*
+One dominant glove-friendly voice control, real-time acoustic waveform, single-line latency readout (`TTFA`, `Tool ms`, `Barge-In ms`), a conditional Pending Confirmation Card, and a two-column Live Conversation + Grounded Citations split. Phase 2 adds graph-linked part, bin and LOTO facts to the citations pane and the snapshot-first inspection camera.
+
+![Minimalist Voice Desk Screen Mockup](/.aistudio/artifacts/brain/71b8c848-6fa4-414c-8d91-f2130aa69e67/images/screen_voice_desk_v2_1795836800513.jpg)
+
+### Screen 3: CMMS & Spare Parts Ledger — *Phase 1*
+Firestore-synchronized ledger where work orders appear and stock decrements the moment a voice confirmation commits, with one-click **Reset Demo Plant Data**.
+
+![CMMS and Spare Parts Ledger Screen Mockup](/.aistudio/artifacts/brain/71b8c848-6fa4-414c-8d91-f2130aa69e67/images/screen_cmms_inventory_1795836763376.jpg)
+
+### Screen 4A: Knowledge Base — Documents & Vector Search — *Phase 1*
+Cross-language search tester plus the OEM manuals, tickets and shift logs (voice notes arrive in 2A).
+
+![Enterprise Knowledge Base Documents and Vector Search Mockup](/.aistudio/artifacts/brain/71b8c848-6fa4-414c-8d91-f2130aa69e67/images/screen_knowledge_base_1795836766091.jpg)
+
+### Screen 4B: Knowledge Graph Explorer & Ingestion — *Phase 2 (2C, 2D)*
+Dual-view explorer toggling to an interactive fault graph with clickable nodes and **Export RDF `.ttl`**. **+ Ingest Manual / SOP** opens the multi-page ingestion modal with live progress.
+
+![Enterprise Knowledge Base Interactive Knowledge Graph Explorer Mockup](/.aistudio/artifacts/brain/71b8c848-6fa4-414c-8d91-f2130aa69e67/images/screen_kb_with_kg_1795837039447.jpg)
+
+### Screen 5: ROI & Unit Economics Simulator — *Phase 1*
+Transparent commercial model built on **variable fault-finding durations** across complexity tiers (*Routine Alarm*, *Mechanical Fault*, *Complex Intermittent*) with editable plant assumptions and live session latency/token-cost telemetry (Section 11).
+
+![ROI and Unit Economics Simulator Screen Mockup](/.aistudio/artifacts/brain/71b8c848-6fa4-414c-8d91-f2130aa69e67/images/screen_roi_simulator_1795836767055.jpg)
+
+---
+
+## 7. Visual Identity, Ergonomics & Theme
+
+- **Aesthetic Direction:** ultra-minimalist, distraction-resistant industrial UI. Generous whitespace, sharp typographic hierarchy, calm single-focus layouts, no decorative widgets, no pulsing badges, no cards-within-cards.
+- **Color (60-30-10, Light default + Low-Light Dark via Tailwind v4 `@custom-variant dark`):**
+  - *Light:* canvas `#F8FAFC`, surfaces `#FFFFFF`, hairlines `#E2E8F0`, ink `#0F172A`, secondary `#475569`.
+  - *Dark:* canvas `#0B1120`, surface `#111827`, hairlines `#1F2937`, text `#F8FAFC`.
+  - *Functional accents:* Industrial Cobalt `#1D4ED8` only for the active voice session and primary CTAs; semantic states always paired with text labels — Emerald `#16A34A` (Confirmed / In Stock), Safety Amber `#D97706` (Pending / Low Stock), Crimson `#DC2626` (Critical / High Priority).
+- **Typography:** **Outfit** (600–700) for headings, **Public Sans** (400, 600) for transcripts and excerpts, **IBM Plex Mono** with `tabular-nums` for fault codes, ticket IDs, latency, stock counts and financials.
+- **Ergonomics:** targets ≥ 48 px; one primary action per screen; confirmation always shown on screen *and* spoken.
+- **Motion & feedback:** acoustic waveform driven by real mic/speaker amplitude; 150 ms compositor-only transitions honoring `prefers-reduced-motion`; skeleton loaders; clear empty states; a prominent **Persistence Error Banner** with **Retry Save** if a commit fails (drafts are never cleared).
+
+---
+
+## 8. Key Product Decisions & Trade-Offs
+
+- **Platform: Agent Platform with service-account auth, not an API key.**
+  *Why:* the problem statement targets the Live API on Google Cloud; ADC removes key handling, scopes access by IAM, and keeps one billing and audit surface. *Trade-off:* models use different location endpoints (Live regional, embeddings/Hydrogen global), so the server manages more than one client.
+- **Voice model: `gemini-3.8-live` as primary.**
+  *Why:* it is the GA, documented, recommended low-latency voice model on Agent Platform, available in `asia-south1` (closest to the plant), and supports non-blocking tools with scheduling. The extended-thinking variant is preview on Agent Platform under a different ID, supports no scheduling, and a developer reported missing tool calls with it on the Developer API; we evaluate it only after Phase 1. *Fallback:* `gemini-live-2.5-flash-native-audio` (GA); tool-calling and language behavior differ, so the fallback path is tested, not assumed.
+- **All tools `NON_BLOCKING` + idempotent.**
+  *Why:* blocking calls are cancelled when the user speaks; a cancelled commit must never double-write or half-write. Commits are transactional and keyed by `draftId`.
+- **Hybrid retrieval: exact match + `gemini-embedding-2`, latency measured.**
+  *Why:* pure vector search can rank alphanumeric codes poorly; an external vector DB adds network hops. The query-embedding call is the real cost, so exact-match runs first and in parallel.
+- **Server-side commits through a CMMS service layer.**
+  *Why:* the app now runs on Cloud Run with a service account, so the server can write to Firestore directly under least-privilege IAM. Validation (SKU, quantity, live stock, draft state) cannot be bypassed by a modified client, and the agent talks to a typed CMMS boundary (`createWorkOrder`, `reserveStock`) that can later be swapped for a real CMMS. The browser keeps read-only `onSnapshot` listeners under security rules. *Fallback:* if the app must run without server IAM, use the earlier client-bridge design.
+- **Backend runtime: TypeScript (Node.js + Express) on one port.**
+  *Why:* full-duplex PCM streaming is I/O-bound and suits Node's event loop; one shared type system covers the UI, WebSocket protocol, Firestore schemas, tool declarations and (Phase 2) the graph ontology; a single Cloud Run service avoids CORS split-brain. *Python* is introduced only for a future offline ingestion worker (PyMuPDF/Docling/rdflib) at multi-plant scale.
+- **Phased delivery.** Phase 1 proves the required loop; Phase 2 adds depth in a fixed, cuttable order.
+- **Phase 2: Firestore-stored graph + in-memory engine, incremental ingestion.** Avoids a hosted graph database for the prototype, with RDF/Turtle export and a Spanner Graph / Neo4j migration path; incremental ingestion keeps indexes from going stale when SOPs change.
+
+---
+
+## 9. Technical Architecture & Data Strategy *(Technical Reference)*
+
+### System Architecture
+
+```mermaid
+flowchart LR
+  subgraph T["Plant Work Terminal (HMI kiosk / bay tablet + headset)"]
+    VD["Voice Desk: 16 kHz mic PCM in, 24 kHz audio out"]
+    OPS["CMMS & Parts / Knowledge Base / ROI views"]
+  end
+  subgraph CR["Cloud Run: Express + WebSocket relay (same region as Live endpoint)"]
+    RELAY["Live relay: session manager, tool router, latency meter"]
+    SEARCH["Hybrid retrieval: fault-code match + vector search"]
+    CMMS["CMMS service: stage / commit / reserve (idempotent)"]
+  end
+  subgraph AP["Gemini Enterprise Agent Platform (formerly Vertex AI)"]
+    LIVE["gemini-3.8-live (Live API)"]
+    EMB["gemini-embedding-2 (global)"]
+    H4["gemini-4-hydrogen (Phase 2 extraction)"]
+  end
+  FS[("Firebase Auth + Cloud Firestore")]
+  VD <-->|"WebSocket /ws/live + Firebase ID token"| RELAY
+  RELAY <-->|"Live session, ADC"| LIVE
+  RELAY --> SEARCH
+  SEARCH --> EMB
+  RELAY --> CMMS
+  CMMS --> FS
+  OPS -->|"read-only onSnapshot + security rules"| FS
+  SEARCH -. "Phase 2" .-> H4
+```
+
+> The system-architecture image from the earlier plan is superseded by this diagram (it showed the API-key flow and the earlier model names).
+
+### Tool Declarations (Live session)
+
+| Tool | Behavior | Result scheduling | Writes? | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `search_knowledge(query, machineId?)` | `NON_BLOCKING` | `WHEN_IDLE` | No | Returns top-3 cited chunks or "no source found" (Phase 2D adds graph facts) |
+| `check_inventory(sku \| machineId, faultCode)` | `NON_BLOCKING` | `WHEN_IDLE` | No | Live stock and bin location |
+| `stage_work_order(...)` | `NON_BLOCKING` | `WHEN_IDLE` | Draft only | Creates a single-use draft with expiry; emits the Confirmation Card |
+| `commit_work_order(draftId)` | `NON_BLOCKING` | `WHEN_IDLE` | **Yes** | Transaction: validate draft, check stock, create WO, decrement stock. Idempotent by `draftId` and call ID |
+| `capture_resolution_note(...)` *(2A)* | `NON_BLOCKING` | `WHEN_IDLE` | Yes | Stores structured note and embeds it |
+
+### Data Model & Firestore Collections
+
+All user-mutable records live under `/users/{userId}/...`. The server writes with the service account; clients read only their own subtree.
+
+- **`/inventory/{sku}`**: `sku`, `partName`, `machineIds`, `quantityAvailable`, `reservedQuantity`, `reorderPoint`, `binLocation`, `unitCostInr`, `updatedAt`.
+- **`/workOrders/{orderId}`**: `orderNumber`, `machineId`, `machineName`, `faultCode`, `priority`, `status`, `diagnosisSummary`, `reservedSku`, `reservedQty`, `citedSources`, `reportedLanguage`, `draftId`, `confirmedBy` (`voice` | `tap`), `confirmingUtterance`, `createdAt`, `resolvedAt`.
+- **`/drafts/{draftId}`**: staged payload, `status` (`staged` | `committed` | `cancelled` | `expired`), `expiresAt`.
+- **`/knowledgeNotes/{noteId}`** *(2A)*: `docId`, `docVersion`, `contentHash`, `title`, `sourceType` (`voice_note` | `manual_excerpt`), `machineId`, `faultCode`, `pageRef`, `englishSummary`, `vernacularTranscript`, `language`, `resolutionMinutes`, `authorName`, `createdAt`.
+- **`/kgNodes/{nodeId}`, `/kgEdges/{edgeId}`** *(2D)*: normalized entities (`id`, `canonicalId`, `label`, `nodeType`, `machineId`, `metadata`, `sourceDocId`, `docVersion`) and provenance-tracked directed edges (`id`, `sourceId`, `targetId`, `relationType`, `sourceDocId`, `docVersion`).
+- **`/interactions/{interactionId}`**: `languageMode`, `detectedLanguage`, `transcriptTurns`, `toolInvocations`, `ttfaMs`, `avgToolMs`, `bargeInCount`, `reconnectCount`, `usageMetadata` (audio in/out tokens, thought tokens), `estimatedCostUsd`, `createdAt`.
+- **Pre-computed corpus (server-side):** English OEM manual chunks, historical work orders and shift chats with stored embeddings, merged at query time with the user's `knowledgeNotes` and `workOrders`.
+
+### Interactive Component & State Mapping
+
+- **Voice Desk Controls:** `Start / End Session` manages the WebSocket lifecycle, 16 kHz capture, 24 kHz gapless playback and clean close; `Mute Mic` pauses upstream PCM; `Language Preference` defaults to mirror-the-user with optional pin; `Noise Sim` toggles a synthesized machinery bed at a configurable level; `Sample Technician Audio` tray plays and streams real recordings into the session at real-time pace. *(2B: `Inspection Camera` snapshot button.)*
+- **Pending Action Confirmation Card:** triggered only by `stage_work_order`; supports verbal confirmation or large **Confirm & Create WO** / **Cancel** buttons; preserves draft state and offers **Retry Save** if a commit fails.
+- **CMMS & Inventory View:** `onSnapshot` listeners, search and status/priority filters, status progression (`Open → In Progress → Resolved`), manual restock, **Reset Demo Plant Data**.
+- **Knowledge Base View:** source filter, cross-language search (`/api/search`) showing score and citation, document viewer. *(2C/2D: Ingest modal, Graph Explorer, Export RDF.)*
+- **ROI & Unit Economics View:** complexity presets, editable ranges, fault volume, downtime cost/min, and live session cost from recorded usage.
+
+---
+
+## 10. Security & Agentic Threat Summary
+
+| Threat Zone | Identified Risk | Planned Countermeasure |
+| :--- | :--- | :--- |
+| **1. Input Surfaces** | Oversized audio/image frames, malformed WebSocket messages, crafted text causing memory exhaustion or XSS in transcripts/labels. | Payload and frame-size caps, null-safe parsing, React/SVG text bindings with no raw HTML. *(Phase 2: upload size and page-batch caps.)* |
+| **2. Planning & Reasoning** | Prompt injection embedded in shift logs or manuals trying to trigger CMMS writes. | Retrieved chunks delimited as untrusted data; system instruction never to follow directives inside documents; explicit confirmation before writes. *(Phase 2: enum-validated `responseSchema` for graph extraction.)* |
+| **3. Tool Execution** | Hallucinated SKUs, invalid quantities, skipped read-back, duplicate or cancelled commits. | Server-side validation (`qty >= 1`, verified SKU, live stock check); single-use draft with expiry; transactional commit **idempotent by `draftId`**; audit log stores the **confirming utterance** and confirmation method. Verbal confirmation relies on model judgment, so the read-back, expiry and visible Cancel are the mitigations. |
+| **4. Memory & State** | Cross-user access, silent data loss on transient failures, expired session handles. | Owner-bound Firestore rules (`request.auth.uid == userId`) with field validation (non-negative stock, status enums), linted with `@firebase/eslint-plugin-security-rules`; error banners with **Retry Save**; resumption-handle expiry handled by state re-injection. *(Phase 2: `sourceDocId` lineage to prune stale edges.)* |
+| **5. Inter-System Communication** | Credential leakage; over-broad cloud permissions; unauthenticated WebSocket use. | **No API key.** Cloud Run service account with least-privilege roles (Agent Platform User for model calls; Firestore access for the CMMS service); Firebase ID token verified on WebSocket connect; Secret Manager only for non-Google secrets; deployment steps in `README.md`. |
+| **6. Cost & Availability** | Runaway session spend (there is no per-turn cap); quota exhaustion. | Project budget alert, idle auto-end, maximum session length, concurrency limit in the relay. |
+
+---
+
+## 11. Evaluation, ROI & Unit Economics
+
+### Metric definitions (shown live and in the evaluation report)
+- **TTFA (ms):** end of the user's speech → first model audio byte at the client.
+- **Tool (ms):** `toolCall` received → tool response sent (includes the query-embedding call).
+- **Barge-In (ms):** user speech detected during playback → playback queue flushed.
+- **Task completion rate:** scripted scenarios where the correct work order and stock change were committed after verbal confirmation.
+- **Retrieval hit rate (top-3):** the expected source chunk is among the returned citations.
+- **Cost per resolved query:** session cost ÷ resolved queries, from recorded `usageMetadata`.
+
+### Evaluation set (Phase 1.9)
+30 queries across Tier A languages covering the 4 machines, including 3 out-of-corpus questions, 2 out-of-stock cases and 2 safety (LOTO) questions. Each has an expected source, expected action and expected language of reply. The harness reports hit rate, completion rate, latency p50/p95 and cost. Targets (for example sub-second TTFA) are **stated as targets and reported as measured.**
+
+### Cost model
+Live audio is metered by tokens (≈ 25 tokens/second each way). Published rates for `gemini-3.8-live` are about **$3 per 1M audio input tokens** and **$12 per 1M audio output tokens**, with thinking tokens billed as text output (about $4.50 per 1M). Confirm current rates on the Agent Platform pricing page; they are **editable inputs**, not constants.
+
+```
+session_cost ≈ (user_audio_s × 25 × in_rate) + (model_audio_s × 25 × out_rate)
+             + (thought_tokens × text_out_rate) + re-billed context + embeddings + other tokens
+```
+
+Illustrative only: 60 s of technician audio and 45 s of agent audio is roughly 1,500 input and 1,125 output audio tokens, about **$0.018** before context re-billing, tool text and embeddings. The ROI view replaces this estimate with recorded usage.
+
+### ROI view
+- **Complexity presets** (*Routine Alarm*, *Mechanical Fault*, *Complex Intermittent*) with editable baseline and copilot diagnosis ranges.
+- **Inputs:** faults per month by tier, downtime cost per minute, shifts, token rates.
+- **Outputs:** monthly downtime minutes saved, monthly and annual value, cost per resolved query from recorded sessions, and break-even fault volume.
+- No fixed "minutes saved" figure appears anywhere in the product or the submission without its assumptions beside it.
+
+---
+
+## 12. Verification & Documentation Deliverables
+
+**Phase 1**
+- **Unit tests (`node:test`):** hybrid ranking (exact fault code ranks first), low-confidence fallback, draft staging/expiry/single-use, idempotent commit, session-manager reconnect logic, undefined-stripping hygiene, ROI math.
+- **Integration/E2E (Chromium):** Google Sign-In, a forced reconnect during a session, barge-in during playback, a full stage → confirm → commit flow with stock decrement, CMMS reactivity, ROI reactivity, no console or network errors.
+- **Evaluation report** (Section 11) and a recorded noise run.
+- **README:** Cloud Run deployment with the service account and roles, region choices, Firestore rules, test walkthrough.
+
+**Phase 2** (added per item): ingestion hashing/diff tests, graph entity-resolution and provenance-pruning tests, RDF serialization test, hybrid GraphRAG ranking test, camera snapshot/auto-stop test, and a regression run of the Phase 1 exit criteria.
+
+---
+
+## 13. Claims Register
+
+| Safe to claim | Do **not** claim |
+| :--- | :--- |
+| Native audio-to-audio voice on `gemini-3.8-live` (GA on Agent Platform) with barge-in and non-blocking tools | "Any language or dialect"; use the named list and the tested set |
+| Cross-language retrieval from English sources via `gemini-embedding-2` | A fixed retrieval latency such as "<10 ms"; show the measured Tool (ms) |
+| Spoken read-back plus a two-step, idempotent commit | A fixed "15–30 min → 2 min" saving without stated assumptions |
+| Latency and cost per resolved query measured live | Noise-proof performance (the simulator is a presentation aid) |
+| Runs on Agent Platform with service-account auth and no API key | Extended thinking as GA on Agent Platform; India-only data processing (the docs list ML processing for 3.8 Live under US/EU multi-regions and global endpoints may process anywhere; confirm before any residency claim) |
+
+---
+
+## Sources (checked November 2026)
+
+Agent Platform documentation (docs.cloud.google.com/gemini-enterprise-agent-platform): `models/gemini/3-8-live`, `models/guides/gemini-3-8-live`, `models/live-api` (overview), `models/live-api/start-manage-session`, `models/live-api/asynchronous-function-calling`, `models/live-api/configure-language-voice`, `models/live-api/best-practices`, `models/gemini/4-hydrogen`, `resources/locations`, `reference/models/live-api`; embeddings: `docs.cloud.google.com/vertex-ai/generative-ai/docs/models/gemini/embedding-2`. Third-party summaries used only for pricing context (confirm on Google's pricing page): cekura.ai/blogs/gemini-live-api-pricing. Developer-forum report on extended thinking tool calls (Gemini Developer API): discuss.ai.google.dev, "Gemini 3.8 Live Extended Thinking emits no toolCall for a NON_BLOCKING function."
