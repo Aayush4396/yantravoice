@@ -25,7 +25,6 @@ import {
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
-import firebaseConfig from '../firebase-applet-config.json';
 import {
   INITIAL_INVENTORY_SEED,
   INITIAL_WORK_ORDERS_SEED,
@@ -46,8 +45,34 @@ import type {
   WorkOrderStatus,
 } from './shared/types.ts';
 
+interface FirebaseAppletConfig {
+  projectId: string;
+  appId: string;
+  apiKey: string;
+  authDomain: string;
+  firestoreDatabaseId?: string;
+  storageBucket?: string;
+  messagingSenderId?: string;
+}
+
+const localConfigModules = import.meta.glob('../firebase-applet-config.json', {
+  eager: true,
+}) as Record<string, { default: FirebaseAppletConfig }>;
+
+const localConfig = localConfigModules['../firebase-applet-config.json']?.default;
+
+const firebaseConfig: FirebaseAppletConfig = localConfig ?? {
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID ?? '',
+  appId: import.meta.env.VITE_FIREBASE_APP_ID ?? '',
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY ?? '',
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN ?? '',
+  firestoreDatabaseId: import.meta.env.VITE_FIREBASE_DATABASE_ID || '(default)',
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET ?? '',
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID ?? '',
+};
+
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId || '(default)');
 export const auth = getAuth(app);
 
 const googleProvider = new GoogleAuthProvider();
