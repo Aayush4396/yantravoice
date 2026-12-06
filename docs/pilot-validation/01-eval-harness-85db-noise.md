@@ -87,7 +87,7 @@ Running real noisy audio through the full TTS → 85 dB DSP Mixer → Gemini ASR
 
 | Test ID | Steps | Expected Outcome |
 | :--- | :--- | :--- |
-| **TC-EVAL-01** | Open **Eval & Corpus** tab and click **Run 30-Query Eval**. | Displays `30 / 30 (100%)` hit rate, `100%` `NO_SOURCE_FOUND`, `100%` LOTO safety, `p50 < 500 ms`. |
+| **TC-EVAL-01** | Open **Knowledge Base → Accuracy Check (30 Tests)** and click **Run 30-Query Accuracy Check**. | Displays `30 / 30 (100%)` Overall Accuracy, `100%` Safety Refusals, `100%` LOTO Safety, Typical Lookup `< 500 ms`. |
 | **TC-EVAL-02** | Run `POST /api/eval/run-noisy-audio`. | Generates `plant_floor_85db_noise_bed.wav`, 8 clean + 8 noisy WAV clips, and writes updated JSON reports under `docs/pilot-validation/data/`. |
 | **TC-EVAL-03** | Run `npx tsx --test server/core.test.ts`. | Verifies WAV 16-bit PCM roundtrip, 24 kHz → 16 kHz resampling, exact `+6.0 dB` & `0.0 dB` SNR mixing, and spaced ASR code extraction (`ERR 88`, `SKU BRG 08`). |
-| **TC-EVAL-04** | In **Voice Desk**, expand **PCM Clip Runner**, click **Load 85 dB TA/MR Clips**, start a voice session, and stream `mr_compressor_err88_loto_85db_snr6.wav`. | Live session transcribes the noisy Marathi utterance, invokes `search_knowledge`, cites `OEM-CMP-A1-031 (p.31)`, and reads back LOTO tank venting steps. |
+| **TC-EVAL-04** | In **Voice Desk**, expand **Test Audio Clips**, click **Load 85 dB Test Clips**, start a voice session, and click **Play Live** on `mr_compressor_err88_loto_85db_snr6.wav`. | Live session transcribes the noisy Marathi utterance, invokes `search_knowledge`, cites `OEM-CMP-A1-031 (p.31)`, and reads back LOTO tank venting steps. |

@@ -121,7 +121,7 @@ The connector is covered by deterministic `node:test` suites (`npx tsx --test se
 | Step | Action | Expected Result |
 | :--- | :--- | :--- |
 | **TC-CMMS-01** | Call `GET /api/cmms/status` without `CMMS_BASE_URL` set. | Returns HTTP `200` with `configured: false`, `mode: "firestore_standalone"`, and no token fields. |
-| **TC-CMMS-02** | Open the **CMMS & Parts** tab in YantraVoice UI. | Top connector banner accurately shows **Firestore Standalone Mode (Live CMMS Adapter Ready)** with provider list. |
+| **TC-CMMS-02** | Open the **CMMS & Inventory** tab in YantraVoice UI. | Top connector banner accurately shows **Built-In Plant Ledger (ERP Integration Ready)** with supported ERP/CMMS providers. |
 | **TC-CMMS-03** | Call `POST /api/cmms/inventory/sync` while unconfigured. | Returns HTTP `409` with clear setup message instead of silent failure or fake inventory. |
 | **TC-CMMS-04** | Call `POST /api/cmms/work-orders` missing `draftId`. | Returns HTTP `400` rejecting malformed payload before reaching connector. |
 | **TC-CMMS-05** | Set `CMMS_BASE_URL`, `CMMS_PROVIDER`, `CMMS_ALLOWED_HOSTS`, and `CMMS_API_TOKEN` pointing to a staging CMMS endpoint, then confirm a staged voice work order (`DRF-...`). | Firestore commits atomically AND server dispatches `POST` to external CMMS with `Idempotency-Key: DRF-...`; UI shows sync confirmation notice with external order ID. |

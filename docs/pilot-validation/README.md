@@ -81,4 +81,4 @@ curl -sS http://localhost:3000/api/cmms/status | jq .
 curl -sS http://localhost:3000/api/pilot-audio | jq '{folder, count}'
 ```
 
-> **Live UI Testing Tip:** Open the **Voice Desk** tab, expand **PCM Clip Runner**, click **Load 85 dB TA/MR Clips**, start a voice session, and click **Stream 1× Live** on any `_85db_snr6.wav` clip to test real-time 85 dB Tamil/Marathi voice streaming against the live Gemini Live API session.
+> **Live UI Testing Tip:** Open the **Voice Desk** tab, expand **Test Audio Clips**, click **Load 85 dB Test Clips**, start a voice session, and click **Play Live** on any `_85db_snr6.wav` clip to test real-time 85 dB Tamil/Marathi voice streaming against the live Gemini Live API session.
