@@ -39,11 +39,11 @@ export const RoiSimulatorView: React.FC<RoiSimulatorViewProps> = ({ interactionL
     <div className="space-y-8">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight text-[#0F172A] dark:text-[#F8FAFC]">
-          Downtime ROI &amp; Live Audio Cost Model
+          Downtime Savings &amp; Cost Calculator
         </h1>
         <p className="text-sm text-[#475569] dark:text-[#94A3B8] mt-1">
-          Fault-finding time is never fixed — select a fault complexity band and adjust your plant’s
-          downtime cost and Live API audio token assumptions.
+          Fault-finding time varies by issue. Pick a breakdown category and adjust your plant&apos;s
+          hourly downtime cost to estimate monthly savings.
         </p>
       </div>
 
@@ -81,7 +81,7 @@ export const RoiSimulatorView: React.FC<RoiSimulatorViewProps> = ({ interactionL
             ₹{result.voiceCostPerFaultInr.toFixed(2)}
           </p>
           <span className="text-xs font-mono text-[#64748B]">
-            ${result.voiceCostPerFaultUsd.toFixed(4)} USD (25 tok/s audio)
+            Est. per {inputs.avgVoiceMinutesPerFault}-min voice call
           </span>
         </div>
 
@@ -95,7 +95,7 @@ export const RoiSimulatorView: React.FC<RoiSimulatorViewProps> = ({ interactionL
               : 'N/A'}
           </p>
           <span className="text-xs font-mono text-[#64748B]">
-            Total AI + Infra ₹{result.monthlyTotalCostInr.toLocaleString('en-IN')}/mo
+            Est. AI + hosting ₹{result.monthlyTotalCostInr.toLocaleString('en-IN')}/mo
           </span>
         </div>
       </div>
@@ -144,7 +144,7 @@ export const RoiSimulatorView: React.FC<RoiSimulatorViewProps> = ({ interactionL
 
         <section className="lg:col-span-7 bg-white dark:bg-[#111827] border border-[#E2E8F0] dark:border-[#1E293B] rounded-xl p-6 space-y-5">
           <h2 className="text-base font-semibold text-[#0F172A] dark:text-[#F8FAFC]">
-            Editable Plant &amp; Gemini Live Token Assumptions
+            Adjust Your Plant Assumptions
           </h2>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
@@ -241,7 +241,7 @@ export const RoiSimulatorView: React.FC<RoiSimulatorViewProps> = ({ interactionL
 
             <label className="space-y-1.5">
               <span className="text-xs text-[#64748B] dark:text-[#94A3B8] block">
-                Live API Audio In / Out ($ per 1M tokens)
+                Voice AI Input / Output Rate ($ per 1M units)
               </span>
               <div className="grid grid-cols-2 gap-2">
                 <input
@@ -266,7 +266,7 @@ export const RoiSimulatorView: React.FC<RoiSimulatorViewProps> = ({ interactionL
 
           <div className="border-t border-[#E2E8F0] dark:border-[#1E293B] pt-4 flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-[#475569] dark:text-[#94A3B8]">
             <span>
-              Monthly Live AI Spend: ₹{result.monthlyAiCostInr.toLocaleString('en-IN')} · Fixed Cloud Run/DB: ₹{inputs.monthlyPlatformFixedInr.toLocaleString('en-IN')}
+              Monthly Voice AI Cost: ₹{result.monthlyAiCostInr.toLocaleString('en-IN')} · Platform Hosting: ₹{inputs.monthlyPlatformFixedInr.toLocaleString('en-IN')}
             </span>
             <span className="text-[#059669] font-semibold">
               Midpoint Net Benefit: ₹{result.netMonthlyBenefitMidInr.toLocaleString('en-IN')}/mo
@@ -275,13 +275,13 @@ export const RoiSimulatorView: React.FC<RoiSimulatorViewProps> = ({ interactionL
         </section>
       </div>
 
-      {/* Measured Pilot Session Telemetry Ledger */}
+      {/* Recent Voice Sessions Ledger */}
       <section className="bg-white dark:bg-[#111827] border border-[#E2E8F0] dark:border-[#1E293B] rounded-xl overflow-hidden">
         <div className="px-6 py-4 border-b border-[#E2E8F0] dark:border-[#1E293B] flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <Activity className="w-5 h-5 text-[#1D4ED8] dark:text-[#60A5FA]" />
             <h2 className="text-base font-semibold text-[#0F172A] dark:text-[#F8FAFC]">
-              Recorded Voice Session Telemetry
+              Recent Voice Sessions
             </h2>
           </div>
           <span className="text-xs font-mono text-[#64748B]">
@@ -296,9 +296,9 @@ export const RoiSimulatorView: React.FC<RoiSimulatorViewProps> = ({ interactionL
                 <th className="py-3 px-6">Session</th>
                 <th className="py-3 px-4">Language</th>
                 <th className="py-3 px-4">Asset · Fault</th>
-                <th className="py-3 px-4 text-right">TTFA</th>
-                <th className="py-3 px-4 text-right">Tool ms</th>
-                <th className="py-3 px-4 text-right">Barge-In</th>
+                <th className="py-3 px-4 text-right">Response</th>
+                <th className="py-3 px-4 text-right">Lookup</th>
+                <th className="py-3 px-4 text-right">Interrupt</th>
                 <th className="py-3 px-4 text-right">Est. Cost</th>
                 <th className="py-3 px-6 text-right">Outcome</th>
               </tr>
@@ -307,8 +307,8 @@ export const RoiSimulatorView: React.FC<RoiSimulatorViewProps> = ({ interactionL
               {interactionLogs.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-10 px-6 text-center font-sans text-sm text-[#64748B]">
-                    Complete a live voice diagnostic session on the Voice Desk to record real TTFA,
-                    Tool ms, Barge-In ms, and token cost telemetry here.
+                    Complete a live voice session on the Voice Desk to see recorded response speed,
+                    lookup times, and estimated call cost here.
                   </td>
                 </tr>
               ) : (

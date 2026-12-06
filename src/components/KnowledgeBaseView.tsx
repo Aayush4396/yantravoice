@@ -21,7 +21,7 @@ const SAMPLE_SEARCH_PROMPTS = [
   'CNC Spindle 2 ALM-304 thermal overload coolant strainer',
   'Conveyor Line B VFD-12 overcurrent bearing',
   'Air Compressor 1 ERR-88 oil separator filter',
-  'Boiler 5 fault X-999 steam valve (Out-of-Corpus test)',
+  'Boiler 5 fault X-999 steam valve (Unknown machine test)',
 ];
 
 const SOURCE_LABELS: Record<SourceDocType, string> = {
@@ -125,7 +125,7 @@ export const KnowledgeBaseView: React.FC = () => {
             Grounded Plant Knowledge Base
           </h1>
           <p className="text-sm text-[#475569] dark:text-[#94A3B8] mt-1">
-            Hybrid retrieval (exact fault code + 768-dim <span className="font-mono">gemini-embedding-2</span>) over 4 plant assets with strict <span className="font-mono">NO_SOURCE_FOUND</span> refusal.
+            Multilingual search across official plant manuals and past tickets, with strict safety refusal when a machine is not covered.
           </p>
         </div>
 
@@ -139,7 +139,7 @@ export const KnowledgeBaseView: React.FC = () => {
                 : 'text-[#475569] dark:text-[#94A3B8] hover:text-[#0F172A] dark:hover:text-white'
             }`}
           >
-            Corpus &amp; Live Search
+            Manuals &amp; Search
           </button>
           <button
             type="button"
@@ -150,7 +150,7 @@ export const KnowledgeBaseView: React.FC = () => {
                 : 'text-[#475569] dark:text-[#94A3B8] hover:text-[#0F172A] dark:hover:text-white'
             }`}
           >
-            30-Query Eval Harness
+            Accuracy Check (30 Tests)
           </button>
         </div>
       </div>
@@ -172,7 +172,7 @@ export const KnowledgeBaseView: React.FC = () => {
                   type="text"
                   value={queryText}
                   onChange={(e) => setQueryText(e.target.value)}
-                  placeholder="Test cross-language query (Hindi, Tamil, Marathi, English, or fault code e.g. E-47)…"
+                  placeholder="Search in Hindi, Tamil, Marathi, English, or enter an error code (e.g. E-47)…"
                   className="w-full h-12 pl-11 pr-4 rounded-lg border border-[#E2E8F0] dark:border-[#1E293B] bg-[#F8FAFC] dark:bg-[#0B1120] text-sm text-[#0F172A] dark:text-[#F8FAFC] placeholder:text-[#64748B] focus:outline-none focus:border-[#1D4ED8]"
                 />
               </div>
@@ -181,7 +181,7 @@ export const KnowledgeBaseView: React.FC = () => {
                 disabled={searching || !queryText.trim()}
                 className="h-12 px-6 rounded-lg bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-50 text-white text-sm font-medium transition-colors cursor-pointer shrink-0"
               >
-                {searching ? 'Searching…' : 'Run Hybrid Search'}
+                {searching ? 'Searching…' : 'Search Manuals'}
               </button>
             </form>
 
@@ -207,13 +207,7 @@ export const KnowledgeBaseView: React.FC = () => {
               <div className="border-t border-[#E2E8F0] dark:border-[#1E293B] pt-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-[#475569] dark:text-[#94A3B8]">
                   <span>
-                    Measured Tool: <strong className="text-[#0F172A] dark:text-white">{searchResult.toolLatencyMs} ms</strong>
-                    {' · '}
-                    Embed: {searchResult.embeddingLatencyMs} ms
-                    {' · '}
-                    Cache: {searchResult.cacheHit ? 'HIT' : 'MISS'}
-                    {' · '}
-                    Engine: {searchResult.mode}
+                    Search time: <strong className="text-[#0F172A] dark:text-white">{searchResult.toolLatencyMs} ms</strong>
                   </span>
                   <span
                     className={
@@ -221,8 +215,8 @@ export const KnowledgeBaseView: React.FC = () => {
                     }
                   >
                     {searchResult.noSourceFound
-                      ? 'NO_SOURCE_FOUND (Refusal Enforced)'
-                      : `${searchResult.hits.length} Grounded Citation(s)`}
+                      ? 'Not in Plant Manuals (Safety Refusal)'
+                      : `${searchResult.hits.length} Verified Source(s)`}
                   </span>
                 </div>
 
@@ -244,7 +238,7 @@ export const KnowledgeBaseView: React.FC = () => {
                             {hit.title}
                           </span>
                           <span className="text-xs font-mono text-[#1D4ED8] dark:text-[#60A5FA]">
-                            {hit.docId} · {hit.pageRef} · score {hit.score} ({hit.matchType})
+                            {hit.docId} · {hit.pageRef}
                           </span>
                         </div>
                         <p className="text-xs text-[#475569] dark:text-[#94A3B8] mt-1">
@@ -332,7 +326,7 @@ export const KnowledgeBaseView: React.FC = () => {
                     <div className="rounded-lg border border-[#D97706]/40 bg-[#D97706]/[0.05] p-4 space-y-2">
                       <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider font-semibold text-[#B45309] dark:text-[#FBBF24]">
                         <ShieldAlert className="w-4 h-4" />
-                        Verified Retrieved-Only LOTO Safety Steps
+                        Official Manual Lockout-Tagout (LOTO) Steps
                       </div>
                       <ol className="list-decimal list-inside space-y-1.5 text-sm text-[#0F172A] dark:text-[#F8FAFC]">
                         {selectedDoc.lotoSteps.map((step, i) => (
@@ -378,10 +372,10 @@ export const KnowledgeBaseView: React.FC = () => {
           <div className="bg-white dark:bg-[#111827] border border-[#E2E8F0] dark:border-[#1E293B] rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
               <h2 className="text-lg font-semibold text-[#0F172A] dark:text-[#F8FAFC]">
-                Phase 1 Cross-Language Evaluation Suite (30 Queries)
+                Multilingual Accuracy Check (30 Sample Queries)
               </h2>
               <p className="text-sm text-[#475569] dark:text-[#94A3B8]">
-                Measures retrieval hit rate across Hindi/Hinglish, Tamil/Tanglish, Marathi, and Indian English, plus 3 out-of-corpus <span className="font-mono">NO_SOURCE_FOUND</span> checks, 2 out-of-stock checks, and 2 LOTO safety checks.
+                Verifies lookup accuracy across Hindi/Hinglish, Tamil, Marathi, and English, including 3 unknown-machine refusal checks, 2 zero-stock checks, and 2 safety lockout checks.
               </p>
             </div>
             <button
@@ -391,7 +385,7 @@ export const KnowledgeBaseView: React.FC = () => {
               className="h-12 px-5 rounded-lg bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-50 text-white text-sm font-medium inline-flex items-center gap-2 transition-colors cursor-pointer shrink-0"
             >
               <Play className="w-4 h-4" />
-              {runningEval ? 'Running 30 Queries…' : 'Run 30-Query Eval Suite'}
+              {runningEval ? 'Running 30 Checks…' : 'Run 30-Query Accuracy Check'}
             </button>
           </div>
 
@@ -405,7 +399,7 @@ export const KnowledgeBaseView: React.FC = () => {
             <>
               <div className="grid grid-cols-2 lg:grid-cols-5 bg-white dark:bg-[#111827] border border-[#E2E8F0] dark:border-[#1E293B] rounded-xl divide-y lg:divide-y-0 lg:divide-x divide-[#E2E8F0] dark:divide-[#1E293B]">
                 <div className="p-5">
-                  <span className="text-xs uppercase tracking-wider text-[#64748B]">Overall Hit Rate</span>
+                  <span className="text-xs uppercase tracking-wider text-[#64748B]">Overall Accuracy</span>
                   <p className="text-2xl font-semibold font-mono tabular-nums mt-1 text-[#059669]">
                     {evalReport.hitRatePct}%
                   </p>
@@ -414,32 +408,32 @@ export const KnowledgeBaseView: React.FC = () => {
                   </span>
                 </div>
                 <div className="p-5">
-                  <span className="text-xs uppercase tracking-wider text-[#64748B]">NO_SOURCE_FOUND</span>
+                  <span className="text-xs uppercase tracking-wider text-[#64748B]">Safety Refusals</span>
                   <p className="text-2xl font-semibold font-mono tabular-nums mt-1 text-[#059669]">
                     {evalReport.noSourceAccuracyPct}%
                   </p>
-                  <span className="text-xs font-mono text-[#64748B]">3 out-of-corpus checks</span>
+                  <span className="text-xs font-mono text-[#64748B]">3 unknown-machine checks</span>
                 </div>
                 <div className="p-5">
                   <span className="text-xs uppercase tracking-wider text-[#64748B]">LOTO Safety</span>
                   <p className="text-2xl font-semibold font-mono tabular-nums mt-1 text-[#059669]">
                     {evalReport.lotoAccuracyPct}%
                   </p>
-                  <span className="text-xs font-mono text-[#64748B]">Retrieved-only verified</span>
+                  <span className="text-xs font-mono text-[#64748B]">Official manual verified</span>
                 </div>
                 <div className="p-5">
-                  <span className="text-xs uppercase tracking-wider text-[#64748B]">p50 Tool Latency</span>
+                  <span className="text-xs uppercase tracking-wider text-[#64748B]">Typical Lookup</span>
                   <p className="text-2xl font-semibold font-mono tabular-nums mt-1 text-[#0F172A] dark:text-[#F8FAFC]">
                     {evalReport.p50ToolMs} ms
                   </p>
                   <span className="text-xs font-mono text-[#64748B]">Avg {evalReport.avgToolMs} ms</span>
                 </div>
                 <div className="p-5">
-                  <span className="text-xs uppercase tracking-wider text-[#64748B]">p95 Tool Latency</span>
+                  <span className="text-xs uppercase tracking-wider text-[#64748B]">95th Pct Lookup</span>
                   <p className="text-2xl font-semibold font-mono tabular-nums mt-1 text-[#0F172A] dark:text-[#F8FAFC]">
                     {evalReport.p95ToolMs} ms
                   </p>
-                  <span className="text-xs font-mono text-[#64748B]">{evalReport.mode}</span>
+                  <span className="text-xs font-mono text-[#64748B]">Multilingual search</span>
                 </div>
               </div>
 
@@ -452,7 +446,7 @@ export const KnowledgeBaseView: React.FC = () => {
                         <th className="py-3 px-3">Lang</th>
                         <th className="py-3 px-4">Query</th>
                         <th className="py-3 px-4">Top Match</th>
-                        <th className="py-3 px-4 text-right">Tool ms</th>
+                        <th className="py-3 px-4 text-right">Lookup Time</th>
                         <th className="py-3 px-5 text-right">Result</th>
                       </tr>
                     </thead>
@@ -466,7 +460,7 @@ export const KnowledgeBaseView: React.FC = () => {
                             <div className="text-[11px] text-[#64748B] mt-0.5">{row.notes}</div>
                           </td>
                           <td className="py-3 px-4 font-mono text-[#475569] dark:text-[#CBD5E1] whitespace-nowrap">
-                            {row.noSourceFound ? 'NO_SOURCE_FOUND' : row.actualTopDocId ?? '--'}
+                            {row.noSourceFound ? 'Not in Manuals' : row.actualTopDocId ?? '--'}
                           </td>
                           <td className="py-3 px-4 text-right font-mono tabular-nums">
                             {row.toolLatencyMs} ms

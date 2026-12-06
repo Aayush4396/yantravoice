@@ -82,17 +82,9 @@ export const SignInView: React.FC<SignInViewProps> = ({
               </span>
             </div>
             <p className="font-mono text-[11px] text-[#64748B] dark:text-[#94A3B8] pl-6">
-              {isFirebaseConfigured
-                ? 'Owner-scoped Firestore CMMS · Verified Google SSO · 4 Pre-Loaded Plant Assets'
-                : 'Local Terminal Mode · Live Voice & 30-Query Eval Active · 4 Pre-Loaded Plant Assets'}
+              4 Pre-Loaded Plant Machines · Verified Safety Steps · 4 Indian Languages
             </p>
           </div>
-
-          {!isFirebaseConfigured && (
-            <div className="rounded-lg border border-[#1D4ED8]/25 bg-[#1D4ED8]/5 px-4 py-3 text-xs text-[#1E3A8A] dark:text-[#93C5FD]">
-              Firebase Web config is not present in this workspace (excluded via <span className="font-mono">.gitignore</span>). Launch the terminal in local mode below, or supply <span className="font-mono">VITE_FIREBASE_*</span> variables to enable Google SSO &amp; Firestore sync.
-            </div>
-          )}
 
           {errorMsg && (
             <div
@@ -122,7 +114,7 @@ export const SignInView: React.FC<SignInViewProps> = ({
                   onClick={onEnterPreview}
                   className="w-full h-11 rounded-lg border border-[#E2E8F0] dark:border-[#1E293B] hover:bg-[#F8FAFC] dark:hover:bg-[#1E293B]/60 text-sm font-medium text-[#475569] dark:text-[#CBD5E1] transition-colors cursor-pointer"
                 >
-                  Inspect Terminal Preview (Read-Only)
+                  Open Interactive Bay Terminal
                 </button>
               </>
             ) : (
@@ -140,7 +132,7 @@ export const SignInView: React.FC<SignInViewProps> = ({
       </main>
 
       <footer className="w-full max-w-6xl mx-auto px-6 py-4 text-center text-xs font-mono text-[#64748B] dark:text-[#64748B]">
-        Tier A Validated: Hindi/Hinglish · Tamil/Tanglish · Marathi · Indian English · Strict Retrieved-Only LOTO Grounding
+        Supported Languages: Hindi/Hinglish · Tamil/Tanglish · Marathi · English · Official Manual Safety Grounding
       </footer>
     </div>
   );

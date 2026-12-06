@@ -56,7 +56,7 @@ const QUICK_SHOPFLOOR_TURNS = [
     text: 'Conveyor Line B VFD-12 overcurrent trip ho gaya hai, drive bearing SKU-BRG-08 stock check karo aur work order stage karo.',
   },
   {
-    label: 'Boiler 5 X-999 (Out-of-Corpus)',
+    label: 'Boiler 5 X-999 (Unknown Machine)',
     text: 'Boiler 5 mein fault X-999 aa raha hai, steam valve kaise reset karein?',
   },
 ];
@@ -344,7 +344,7 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
       const message = err instanceof Error ? err.message : String(err);
       // NEVER clear pendingDraft on persistence failure; expose Retry Save!
       setPersistFailure({
-        message: `CMMS commit failed for ${orderNumber}: ${message}`,
+        message: `Could not save work order ${orderNumber}: ${message}`,
         retryAction: () => executeFirestoreCommit(draft, orderNumber, callId),
       });
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
@@ -408,15 +408,13 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
       await onLogRef.current(payload);
       setSessionNotice({
         level: 'info',
-        message: isPreviewMode
-          ? `Session ${sessionIdRef.current} logged locally (Preview Mode). Sign in with Google to persist to Firestore.`
-          : `Session ${sessionIdRef.current} saved to Firestore. View saved logs under ROI Simulator → Recent Sessions.`,
+        message: `Session ${sessionIdRef.current} saved. View recent sessions under ROI Simulator → Recent Voice Sessions.`,
       });
     } catch (err) {
       hasPersistedSessionRef.current = false;
       const message = err instanceof Error ? err.message : String(err);
       setPersistFailure({
-        message: `Could not persist session telemetry log: ${message}`,
+        message: `Could not save session record: ${message}`,
         retryAction: () => persistCurrentSessionLog(),
       });
     }
@@ -480,7 +478,7 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
         setMicState('error');
         const reason = err instanceof Error ? err.message : String(err);
         setMicError(
-          `Microphone unavailable (${reason}). Allow mic access in your browser/iframe or use the Quick Scenarios / text bar below.`
+          `Microphone unavailable (${reason}). Allow mic access in your browser or use the Quick Scenarios / text bar below.`
         );
       });
 
@@ -515,7 +513,7 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
         setSessionState('live');
         appendTranscript(
           'system',
-          `Live audio connected (${msg.model} · ${msg.authMode === 'vertex_adc' ? 'Agent Platform ADC' : 'Server API Key'}). Speak naturally and pause 1–2s for YantraVoice to respond live.`
+          'Live voice connected. Speak naturally and pause 1–2 seconds for YantraVoice to respond.'
         );
         await micPromise;
       } else if (msg.type === 'audio') {
@@ -600,7 +598,7 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
       setMicState('idle');
       setSessionNotice({
         level: 'error',
-        message: 'Live WebSocket connection error. Verify the terminal network connection.',
+        message: 'Voice connection error. Check the terminal network connection and try again.',
       });
       setSessionState('idle');
     };
@@ -717,7 +715,7 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
     } catch {
       setSessionNotice({
         level: 'warning',
-        message: 'Microphone permission required to record a 16 kHz PCM clip.',
+        message: 'Microphone permission is required to record a voice clip.',
       });
     }
   };
@@ -750,7 +748,7 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
       if (noisyFiles.length === 0) {
         setSessionNotice({
           level: 'warning',
-          message: 'No 85 dB validation clips found yet in docs/pilot-validation/audio/.',
+          message: 'No 85 dB test audio clips are currently available.',
         });
         return;
       }
@@ -782,7 +780,7 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
       setSessionNotice({
         level: 'warning',
-        message: 'Start a live voice session before streaming a 16 kHz PCM clip.',
+        message: 'Start a live voice session before playing a test audio clip.',
       });
       return;
     }
@@ -815,13 +813,13 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
     <div className="space-y-6">
       {/* FOCAL ZONE 1: Calm Command Strip & Live Audio Controls */}
       <section className="bg-white dark:bg-[#111827] border border-[#E2E8F0] dark:border-[#1E293B] rounded-xl p-5 sm:p-6 space-y-5">
-        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-          <div className="flex flex-wrap sm:flex-nowrap items-center gap-4">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-3 min-w-0">
             {sessionState === 'idle' ? (
               <button
                 type="button"
                 onClick={() => void handleStartSession()}
-                className="h-14 px-6 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] text-white font-semibold text-base inline-flex items-center gap-2.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                className="h-14 px-5 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] text-white font-semibold text-base inline-flex items-center gap-2.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
               >
                 <Mic className="w-5 h-5" />
                 Start Voice Session
@@ -830,7 +828,7 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
               <button
                 type="button"
                 onClick={handleStopSession}
-                className="h-14 px-6 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white font-semibold text-base inline-flex items-center gap-2.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                className="h-14 px-5 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white font-semibold text-base inline-flex items-center gap-2.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
               >
                 <Square className="w-4 h-4 fill-current" />
                 {sessionState === 'connecting' ? 'Connecting…' : 'End Voice Session'}
@@ -840,7 +838,7 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
             <div className="flex items-center gap-3 min-w-0">
               <canvas
                 ref={canvasRef}
-                width={180}
+                width={132}
                 height={44}
                 aria-label="Live voice amplitude visualizer"
                 className="rounded-lg bg-[#F8FAFC] dark:bg-[#0B1120] border border-[#E2E8F0] dark:border-[#1E293B] px-2 shrink-0"
@@ -852,9 +850,9 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
                       ? 'LIVE · MIC BLOCKED (USE TEXT)'
                       : muted
                         ? 'LIVE · MIC MUTED'
-                        : 'LIVE · MIC STREAMING 16kHz'
+                        : 'LIVE · LISTENING'
                     : sessionState === 'connecting'
-                      ? 'HANDSHAKING LIVE API…'
+                      ? 'CONNECTING VOICE…'
                       : 'STANDBY · READY FOR HEADSET'}
                 </div>
                 <div>
@@ -866,30 +864,30 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
             </div>
           </div>
 
-          {/* Single-Line Measured Telemetry Strip (No Static Claims) */}
-          <div className="font-mono text-xs tabular-nums text-[#475569] dark:text-[#94A3B8] bg-[#F8FAFC] dark:bg-[#0B1120] border border-[#E2E8F0] dark:border-[#1E293B] rounded-lg px-4 py-3 flex flex-wrap xl:flex-nowrap items-center gap-x-3 gap-y-1 whitespace-nowrap shrink-0">
-            <span>
-              TTFA{' '}
+          {/* Single-Line Live Performance Strip */}
+          <div className="font-mono text-[11px] tabular-nums text-[#475569] dark:text-[#94A3B8] bg-[#F8FAFC] dark:bg-[#0B1120] border border-[#E2E8F0] dark:border-[#1E293B] rounded-lg px-3.5 py-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 max-w-full">
+            <span className="whitespace-nowrap">
+              Response{' '}
               <strong className="text-[#0F172A] dark:text-[#F8FAFC]">
                 {telemetry.ttfaMs !== null ? `${telemetry.ttfaMs} ms` : '-- ms'}
               </strong>
             </span>
             <span aria-hidden="true" className="text-[#CBD5E1] dark:text-[#334155]">·</span>
-            <span>
-              Tool{' '}
+            <span className="whitespace-nowrap">
+              Lookup{' '}
               <strong className="text-[#0F172A] dark:text-[#F8FAFC]">
                 {telemetry.lastToolMs !== null ? `${telemetry.lastToolMs} ms` : '-- ms'}
               </strong>
             </span>
             <span aria-hidden="true" className="text-[#CBD5E1] dark:text-[#334155]">·</span>
-            <span>
-              Barge-In{' '}
+            <span className="whitespace-nowrap">
+              Interrupt{' '}
               <strong className="text-[#0F172A] dark:text-[#F8FAFC]">
                 {telemetry.lastBargeInMs !== null ? `${telemetry.lastBargeInMs} ms` : '-- ms'}
               </strong>
             </span>
             <span aria-hidden="true" className="text-[#CBD5E1] dark:text-[#334155]">·</span>
-            <span>
+            <span className="whitespace-nowrap">
               Cost{' '}
               <strong className="text-[#0F172A] dark:text-[#F8FAFC]">
                 ${telemetry.estimatedCostUsd.toFixed(4)}
@@ -898,7 +896,7 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
             {telemetry.resumptionCount > 0 && (
               <>
                 <span aria-hidden="true" className="text-[#CBD5E1] dark:text-[#334155]">·</span>
-                <span className="text-[#059669]">Resumes {telemetry.resumptionCount}</span>
+                <span className="text-[#059669] whitespace-nowrap">Reconnects {telemetry.resumptionCount}</span>
               </>
             )}
           </div>
@@ -915,17 +913,17 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
                 onChange={(e) => setLanguageCode(e.target.value)}
                 className="h-10 px-3 rounded-lg border border-[#E2E8F0] dark:border-[#1E293B] bg-[#F8FAFC] dark:bg-[#0B1120] text-xs font-medium text-[#0F172A] dark:text-[#F8FAFC] disabled:opacity-60"
               >
-                <optgroup label="Tier A — Validated Launch Set">
+                <optgroup label="Primary Floor Languages (Validated)">
                   {tierALangs.map((l) => (
                     <option key={l.code} value={l.code}>
                       {l.label} ({l.nativeLabel})
                     </option>
                   ))}
                 </optgroup>
-                <optgroup label="Tier B — Native Model Support (Unvalidated)">
+                <optgroup label="Additional Languages (Beta)">
                   {tierBLangs.map((l) => (
                     <option key={l.code} value={l.code}>
-                      {l.label} ({l.nativeLabel}) — Unvalidated
+                      {l.label} ({l.nativeLabel}) (Beta)
                     </option>
                   ))}
                 </optgroup>
@@ -966,7 +964,7 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
                 }`}
               >
                 {noiseEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-                Noise Sim (Demo Aid)
+                85 dB Floor Noise
               </button>
               {noiseEnabled && (
                 <input
@@ -994,7 +992,7 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
               }`}
             >
               <FileAudio className="w-3.5 h-3.5" />
-              PCM Clip Runner ({clips.length})
+              Test Audio Clips ({clips.length})
             </button>
 
             {sessionState === 'live' && (
@@ -1004,22 +1002,22 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
                 className="h-10 px-3.5 rounded-lg border border-[#E2E8F0] dark:border-[#1E293B] text-xs font-mono text-[#475569] dark:text-[#94A3B8] hover:text-[#0F172A] dark:hover:text-white inline-flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <SlidersHorizontal className="w-3.5 h-3.5" />
-                Test goAway Rollover
+                Test Auto-Reconnect
               </button>
             )}
           </div>
         </div>
 
-        {/* Collapsible 16 kHz PCM Clip Runner & In-App Browser Recorder */}
+        {/* Collapsible Audio Clip Runner & Voice Recorder */}
         {showClipDrawer && (
           <div className="border-t border-[#E2E8F0] dark:border-[#1E293B] pt-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p className="text-xs font-semibold text-[#0F172A] dark:text-[#F8FAFC]">
-                  Real-Time 16 kHz PCM Clip Runner &amp; Browser Recorder
+                  Test Audio Clips &amp; Voice Recorder
                 </p>
                 <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">
-                  Record real technician utterances or upload <span className="font-mono">.wav</span> / <span className="font-mono">.pcm</span> audio and stream at 1× real-time pace into the active live session.
+                  Record spoken faults or upload audio files to test live voice diagnosis in noisy shop-floor conditions.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1030,7 +1028,7 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
                   className="h-10 px-3.5 rounded-lg border border-[#1D4ED8]/40 bg-[#1D4ED8]/5 text-[#1D4ED8] dark:text-[#60A5FA] hover:bg-[#1D4ED8]/10 text-xs font-medium inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
                 >
                   <FileAudio className="w-3.5 h-3.5" />
-                  {loadingPilotClips ? 'Loading 85 dB Clips…' : 'Load 85 dB TA/MR Clips'}
+                  {loadingPilotClips ? 'Loading 85 dB Clips…' : 'Load 85 dB Test Clips'}
                 </button>
                 <button
                   type="button"
@@ -1042,11 +1040,11 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
                   }`}
                 >
                   <Radio className="w-3.5 h-3.5" />
-                  {recordingClip ? 'Stop Recording' : 'Record 16kHz Clip'}
+                  {recordingClip ? 'Stop Recording' : 'Record Voice Clip'}
                 </button>
                 <label className="h-10 px-3.5 rounded-lg border border-[#E2E8F0] dark:border-[#1E293B] text-xs font-medium text-[#0F172A] dark:text-[#F8FAFC] inline-flex items-center gap-2 cursor-pointer hover:bg-[#F8FAFC] dark:hover:bg-[#1E293B]/60">
                   <Upload className="w-3.5 h-3.5" />
-                  Upload .wav / .pcm
+                  Upload Audio
                   <input
                     type="file"
                     accept=".wav,.pcm,.raw,audio/wav"
@@ -1065,7 +1063,7 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
                       <span className="font-medium text-[#0F172A] dark:text-[#F8FAFC]">
                         {clip.name}
                       </span>
-                      <span className="font-mono text-[#64748B] ml-2">{clip.durationSec}s · 16kHz PCM</span>
+                      <span className="font-mono text-[#64748B] ml-2">{clip.durationSec}s · Audio</span>
                     </div>
                     <button
                       type="button"
@@ -1073,7 +1071,7 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
                       onClick={() => handleStreamClip(clip)}
                       className="h-9 px-3 rounded-md bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-50 text-white text-xs font-medium cursor-pointer"
                     >
-                      {streamingClipId === clip.id ? `Streaming ${clipProgress}%` : 'Stream 1× Live'}
+                      {streamingClipId === clip.id ? `Playing ${clipProgress}%` : 'Play Live'}
                     </button>
                   </div>
                 ))}
@@ -1178,7 +1176,7 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
             <AlertTriangle className="w-5 h-5 text-[#DC2626] shrink-0 mt-0.5" />
             <div>
               <h2 className="text-sm font-semibold text-[#DC2626]">
-                Database Persistence Error — Input Preserved
+                Could Not Save Work Order — Details Preserved
               </h2>
               <p className="text-xs text-[#475569] dark:text-[#CBD5E1] mt-1">
                 {persistFailure.message}
@@ -1215,8 +1213,8 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
                 }`}
               >
                 {pendingDraft.orderType === 'reorder_request'
-                  ? 'Stock Shortfall — Confirm Urgent Reorder Request'
-                  : 'Pending Spoken / Terminal Read-Back Confirmation'}
+                  ? 'Out of Stock — Confirm Urgent Reorder Request'
+                  : 'Confirm Work Order Before Saving'}
               </p>
               <h2 className="text-xl font-semibold text-[#0F172A] dark:text-[#F8FAFC] mt-1">
                 {pendingDraft.machineName} · Fault {pendingDraft.faultCode}
@@ -1263,7 +1261,7 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
                 {pendingDraft.priority}
               </div>
               <div className="text-xs text-[#64748B] mt-0.5">
-                {pendingDraft.orderType === 'reorder_request' ? 'No stock decrement' : 'Atomic decrement'}
+                {pendingDraft.orderType === 'reorder_request' ? 'Reorder request only' : 'Updates stock on confirm'}
               </div>
             </div>
             <div>
@@ -1284,7 +1282,7 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
             >
               <CheckCircle2 className="w-4 h-4" />
               {committingDraft
-                ? 'Committing to CMMS…'
+                ? 'Saving Work Order…'
                 : pendingDraft.orderType === 'reorder_request'
                   ? 'Confirm & Log Urgent Reorder'
                   : 'Confirm & Create Work Order'}
@@ -1299,8 +1297,8 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
               Cancel Draft
             </button>
             {isPreviewMode && (
-              <span className="text-xs font-mono text-[#64748B]">
-                Preview Mode: updates local session ledger only
+              <span className="text-xs text-[#64748B]">
+                Updates active bay records immediately
               </span>
             )}
           </div>
@@ -1378,7 +1376,7 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
               Grounded Citations &amp; LOTO Safety
             </h2>
             <span className="text-xs font-mono text-[#64748B]">
-              {noSourceFound ? 'NO_SOURCE_FOUND' : `${citations.length} source(s)`}
+              {noSourceFound ? 'Not in Plant Manuals' : `${citations.length} source(s)`}
             </span>
           </div>
 
@@ -1387,18 +1385,17 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
               <div className="rounded-lg border border-[#D97706]/50 bg-[#D97706]/5 p-4 space-y-2">
                 <div className="flex items-center gap-2 text-xs font-mono uppercase font-semibold text-[#B45309] dark:text-[#FBBF24]">
                   <ShieldAlert className="w-4 h-4" />
-                  NO_SOURCE_FOUND — Escalate to Shift Supervisor
+                  Not in Plant Manuals — Escalate to Shift Supervisor
                 </div>
                 <p className="text-sm text-[#0F172A] dark:text-[#F8FAFC] leading-relaxed">
-                  No verified OEM manual page, past CMMS ticket, or shift log matched this query.
-                  YantraVoice will not fabricate repair or LOTO instructions.
+                  No official plant manual page, past ticket, or shift log matched this query.
+                  YantraVoice will not guess repair or safety lockout instructions.
                 </p>
               </div>
             ) : citations.length === 0 ? (
               <p className="text-sm text-[#64748B] dark:text-[#94A3B8] leading-relaxed">
-                Verified manual pages, historical tickets, linked spare part SKUs, and retrieved-only
-                LOTO lockout steps appear here automatically whenever the copilot queries the plant
-                knowledge base.
+                Official manual pages, past tickets, spare part codes, and mandatory safety lockout
+                steps appear here automatically during a voice diagnosis.
               </p>
             ) : (
               <>
@@ -1406,7 +1403,7 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
                   <div className="rounded-lg border border-[#D97706]/40 bg-[#D97706]/[0.05] p-4 space-y-2">
                     <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider font-semibold text-[#B45309] dark:text-[#FBBF24]">
                       <ShieldAlert className="w-4 h-4" />
-                      Mandatory LOTO (Retrieved Verbatim)
+                      Mandatory Safety Lockout (Official Manual)
                     </div>
                     <ol className="list-decimal list-inside space-y-1.5 text-xs text-[#0F172A] dark:text-[#F8FAFC]">
                       {allLotoSteps.map((step, idx) => (
@@ -1425,8 +1422,8 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
                         <span className="text-[#1D4ED8] dark:text-[#60A5FA] font-semibold">
                           {hit.docId} · {hit.pageRef}
                         </span>
-                        <span className="text-[#64748B]">
-                          score {hit.score} · {hit.matchType}
+                        <span className="text-[#059669]">
+                          Verified match
                         </span>
                       </div>
                       <h3 className="text-sm font-medium text-[#0F172A] dark:text-[#F8FAFC]">

@@ -274,7 +274,7 @@ export function App() {
                 YantraVoice
               </span>
               <span className="text-[11px] font-mono text-[#64748B] dark:text-[#94A3B8]">
-                HMI-BAY-01 · {user ? 'FIRESTORE LIVE' : isFirebaseConfigured ? 'READ-ONLY PREVIEW' : 'LOCAL TERMINAL'}
+                HMI-BAY-01 · {user ? 'CONNECTED' : 'BAY TERMINAL'}
               </span>
             </div>
           </div>
@@ -302,7 +302,7 @@ export function App() {
 
           <div className="flex items-center gap-2">
             <span className="hidden lg:inline text-xs font-mono text-[#64748B] dark:text-[#94A3B8] mr-1">
-              {user ? user.displayName || user.email : 'Preview Operator'}
+              {user ? user.displayName || user.email : 'Bay Operator'}
             </span>
             <button
               type="button"
@@ -318,7 +318,7 @@ export function App() {
               className="h-10 px-3 rounded-lg border border-[#E2E8F0] dark:border-[#1E293B] text-xs font-medium text-[#475569] dark:text-[#CBD5E1] hover:text-[#0F172A] dark:hover:text-white inline-flex items-center gap-1.5 cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{user ? 'Sign Out' : 'Exit Preview'}</span>
+              <span className="hidden sm:inline">{user ? 'Sign Out' : 'Lock Terminal'}</span>
             </button>
           </div>
         </div>
@@ -346,24 +346,20 @@ export function App() {
         </div>
       </header>
 
-      {/* Optional Preview / Firestore Sync Banner */}
-      {!user && previewMode && (
+      {/* Optional Sign-In Prompt when Plant SSO is Available */}
+      {!user && previewMode && isFirebaseConfigured && (
         <div className="bg-[#1D4ED8]/[0.06] dark:bg-[#1D4ED8]/15 border-b border-[#1D4ED8]/20">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 text-xs font-mono text-[#1D4ED8] dark:text-[#93C5FD] flex flex-wrap items-center justify-between gap-2">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 text-xs text-[#1D4ED8] dark:text-[#93C5FD] flex flex-wrap items-center justify-between gap-2">
             <span>
-              {isFirebaseConfigured
-                ? 'Terminal Preview Mode · Hybrid KB search & 30-query eval are live; sign in with Google to persist CMMS writes to Firestore.'
-                : 'Local Terminal Mode · Live Voice, 85 dB clips, Hybrid KB & 30-query eval are active (in-memory CMMS ledger; add VITE_FIREBASE_* to sync Firestore).'}
+              Interactive Bay Session · Sign in with your plant account to sync work orders across shifts.
             </span>
-            {isFirebaseConfigured && (
-              <button
-                type="button"
-                onClick={() => setPreviewMode(false)}
-                className="underline font-semibold cursor-pointer"
-              >
-                Switch to Google Sign-In
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setPreviewMode(false)}
+              className="underline font-semibold cursor-pointer"
+            >
+              Sign In
+            </button>
           </div>
         </div>
       )}
@@ -372,7 +368,7 @@ export function App() {
         <div className="bg-[#DC2626]/10 border-b border-[#DC2626]/30">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 text-xs text-[#DC2626] flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
-            <span className="font-mono break-all">Firestore sync notice: {syncError}</span>
+            <span className="font-mono break-all">Sync notice: {syncError}</span>
           </div>
         </div>
       )}

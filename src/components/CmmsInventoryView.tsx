@@ -77,7 +77,7 @@ export const CmmsInventoryView: React.FC<CmmsInventoryViewProps> = ({
         setCmmsStatus((await statusRes.json()) as CmmsConnectorStatus);
       }
     } catch {
-      setCmmsSyncFeedback('Unable to reach server CMMS connector endpoint.');
+      setCmmsSyncFeedback('Unable to reach the external CMMS connection.');
     } finally {
       setSyncingCmms(false);
     }
@@ -131,14 +131,14 @@ export const CmmsInventoryView: React.FC<CmmsInventoryViewProps> = ({
             CMMS Work Orders &amp; Spare Parts
           </h1>
           <p className="text-sm text-[#475569] dark:text-[#94A3B8] mt-1">
-            Live atomic maintenance ledger synchronized with voice confirmation staging.
+            Real-time work orders and spare parts synchronized with voice approvals.
           </p>
         </div>
 
         <div className="flex items-center gap-3">
           {confirmingReset ? (
             <div className="flex items-center gap-2 bg-white dark:bg-[#111827] border border-[#D97706]/50 rounded-lg px-3 py-1.5">
-              <span className="text-xs text-[#D97706] font-medium">Reset 4-machine demo state?</span>
+              <span className="text-xs text-[#D97706] font-medium">Reset sample plant data?</span>
               <button
                 type="button"
                 disabled={resetting}
@@ -163,7 +163,7 @@ export const CmmsInventoryView: React.FC<CmmsInventoryViewProps> = ({
               className="h-11 px-4 rounded-lg border border-[#E2E8F0] dark:border-[#1E293B] bg-white dark:bg-[#111827] hover:bg-[#F8FAFC] dark:hover:bg-[#1E293B]/60 text-sm font-medium text-[#0F172A] dark:text-[#F8FAFC] inline-flex items-center gap-2 transition-colors cursor-pointer"
             >
               <RotateCcw className="w-4 h-4 text-[#475569] dark:text-[#94A3B8]" />
-              Reset Demo Plant Data
+              Reset Sample Data
             </button>
           )}
         </div>
@@ -181,15 +181,15 @@ export const CmmsInventoryView: React.FC<CmmsInventoryViewProps> = ({
             <div className="flex items-center gap-2 text-sm font-medium text-[#0F172A] dark:text-[#F8FAFC]">
               <span>
                 {cmmsStatus?.configured
-                  ? `Live CMMS Bridge Active (${cmmsStatus.provider.toUpperCase()} · ${cmmsStatus.endpointHost})`
-                  : 'Firestore Standalone Mode (Live CMMS Adapter Ready)'}
+                  ? `Connected to Plant CMMS (${cmmsStatus.provider.toUpperCase()} · ${cmmsStatus.endpointHost})`
+                  : 'Built-In Plant Ledger (ERP Integration Ready)'}
               </span>
             </div>
             <p className="text-xs text-[#64748B] dark:text-[#94A3B8] mt-0.5">
               {cmmsStatus?.configured
                 ? cmmsStatus.lastSyncMessage ||
-                  'Confirmed work orders push automatically with Idempotency-Key protection.'
-                : 'Supports SAP PM, IBM Maximo, MaintainX, UpKeep, and Generic REST via server env CMMS_BASE_URL + CMMS_API_TOKEN.'}
+                  'Approved work orders sync automatically with duplicate-ticket protection.'
+                : 'Ready to connect directly with SAP PM, IBM Maximo, MaintainX, UpKeep, or custom plant ERP systems.'}
             </p>
             {cmmsSyncFeedback && (
               <p className="text-xs font-mono text-[#1D4ED8] dark:text-[#60A5FA] mt-1">
@@ -405,7 +405,7 @@ export const CmmsInventoryView: React.FC<CmmsInventoryViewProps> = ({
             </h2>
           </div>
           <span className="text-xs font-mono text-[#64748B] dark:text-[#94A3B8]">
-            {isPreviewMode ? 'Local Preview Ledger' : 'Live Firestore Ledger'} · {inventory.length} SKUs
+            Plant Spare Parts · {inventory.length} SKUs
           </span>
         </div>
 
