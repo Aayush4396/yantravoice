@@ -21,6 +21,7 @@ import {
 } from './genaiClient.ts';
 import { HybridRetrievalEngine } from './retrieval.ts';
 import { CmmsDraftGuard } from './cmmsGuard.ts';
+import { liveCmmsConnector } from './cmmsConnector.ts';
 import { LiveSessionLifecycle } from './sessionManager.ts';
 
 const YANTRA_VOICE_TOOLS: FunctionDeclaration[] = [
@@ -263,6 +264,25 @@ export function attachLiveWebSocket(ws: WebSocket, retrieval: HybridRetrievalEng
         partSku: prep.draft.partSku,
         remainingStock: finalStock,
       });
+
+      // Dual-write to external live CMMS (SAP PM / Maximo / MaintainX / UpKeep / Generic REST) if configured
+      if (liveCmmsConnector.getStatus().configured) {
+        const cmmsSync = await liveCmmsConnector.pushWorkOrder(prep.draft, finalOrder);
+        if (cmmsSync.synced) {
+          safeSend(ws, {
+            type: 'session_notice',
+            level: 'info',
+            message: `Synced ${cmmsSync.externalOrderId || finalOrder} to live CMMS (${cmmsSync.provider}, ${cmmsSync.latencyMs ?? 0}ms).`,
+          });
+        } else {
+          safeSend(ws, {
+            type: 'session_notice',
+            level: 'warning',
+            message: `Saved ${finalOrder} in Firestore, but live CMMS push (${cmmsSync.provider}) failed: ${cmmsSync.error || 'unknown error'}`,
+          });
+        }
+      }
+
       return {
         success: true,
         orderNumber: finalOrder,

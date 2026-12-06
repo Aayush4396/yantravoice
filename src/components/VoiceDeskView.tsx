@@ -110,6 +110,7 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
 
   // PCM Clip Runner & Recorder state
   const [clips, setClips] = useState<RecordedClip[]>([]);
+  const [loadingPilotClips, setLoadingPilotClips] = useState<boolean>(false);
   const [recordingClip, setRecordingClip] = useState<boolean>(false);
   const [streamingClipId, setStreamingClipId] = useState<string | null>(null);
   const [clipProgress, setClipProgress] = useState<number>(0);
@@ -737,6 +738,46 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
     }
   };
 
+  const handleLoadPilotClips = async () => {
+    setLoadingPilotClips(true);
+    try {
+      const res = await fetch('/api/pilot-audio');
+      if (!res.ok) throw new Error('Pilot audio manifest unavailable.');
+      const data = (await res.json()) as {
+        files: Array<{ fileName: string; url: string; isNoisy85Db: boolean; isNoiseBed?: boolean }>;
+      };
+      const noisyFiles = (data.files || []).filter((f) => f.isNoisy85Db && !f.isNoiseBed);
+      if (noisyFiles.length === 0) {
+        setSessionNotice({
+          level: 'warning',
+          message: 'No 85 dB validation clips found yet in docs/pilot-validation/audio/.',
+        });
+        return;
+      }
+      const engine = getOrCreateAudioEngine();
+      const loaded: RecordedClip[] = [];
+      for (const item of noisyFiles) {
+        const wavRes = await fetch(item.url);
+        if (!wavRes.ok) continue;
+        const blob = await wavRes.blob();
+        const file = new File([blob], item.fileName, { type: 'audio/wav' });
+        const clip = await engine.decodeFileToPcm16(file);
+        loaded.push(clip);
+      }
+      setClips((prev) => {
+        const existingNames = new Set(prev.map((c) => c.name));
+        return [...loaded.filter((c) => !existingNames.has(c.name)), ...prev];
+      });
+    } catch (err) {
+      setSessionNotice({
+        level: 'error',
+        message: `Could not load 85 dB pilot clips: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    } finally {
+      setLoadingPilotClips(false);
+    }
+  };
+
   const handleStreamClip = (clip: RecordedClip) => {
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
       setSessionNotice({
@@ -759,6 +800,9 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
       (pct) => setClipProgress(pct),
       () => {
         setStreamingClipId(null);
+        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+          wsRef.current.send(JSON.stringify({ type: 'audio_stream_end' } satisfies WsClientMessage));
+        }
       }
     );
   };
@@ -978,7 +1022,16 @@ export const VoiceDeskView: React.FC<VoiceDeskViewProps> = ({
                   Record real technician utterances or upload <span className="font-mono">.wav</span> / <span className="font-mono">.pcm</span> audio and stream at 1× real-time pace into the active live session.
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={loadingPilotClips}
+                  onClick={() => void handleLoadPilotClips()}
+                  className="h-10 px-3.5 rounded-lg border border-[#1D4ED8]/40 bg-[#1D4ED8]/5 text-[#1D4ED8] dark:text-[#60A5FA] hover:bg-[#1D4ED8]/10 text-xs font-medium inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  <FileAudio className="w-3.5 h-3.5" />
+                  {loadingPilotClips ? 'Loading 85 dB Clips…' : 'Load 85 dB TA/MR Clips'}
+                </button>
                 <button
                   type="button"
                   onClick={() => void handleToggleRecordClip()}

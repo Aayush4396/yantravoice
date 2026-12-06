@@ -1,10 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { HybridRetrievalEngine, cosineSimilarity } from './retrieval.ts';
+import { HybridRetrievalEngine, cosineSimilarity, extractFaultCodesFromQuery } from './retrieval.ts';
 import { CmmsDraftGuard, DRAFT_TTL_MS } from './cmmsGuard.ts';
 import { LiveSessionLifecycle, IDLE_TIMEOUT_MS, MAX_SESSION_MS } from './sessionManager.ts';
 import { runEvaluationSuite } from './eval/runEval.ts';
 import { getLiveModelCandidates, isVertexApiDisabledOrAuthError } from './genaiClient.ts';
+import {
+  LiveCmmsConnector,
+  buildProviderWorkOrderPayload,
+  isBlockedInternalHost,
+  validateCmmsBaseUrl,
+} from './cmmsConnector.ts';
+import {
+  computeRms,
+  encodeMonoWav16Bit,
+  generate85DbMachineNoiseBed,
+  mixSpeechWithMachineNoise,
+  parseWavBuffer,
+  resampleMonoLinear,
+} from './eval/audioNoiseTools.ts';
+import type { WorkOrderDraft } from '../src/shared/types.ts';
 
 // Deterministic offline embedder for fast, repeatable unit tests
 const mockEmbedder = async (text: string): Promise<number[]> => {
@@ -212,3 +227,141 @@ test('genaiClient: detects Vertex/Agent Platform disabled API errors and dedupli
     'gemini-3.8-live',
   ]);
 });
+
+const SAMPLE_DRAFT: WorkOrderDraft = {
+  draftId: 'DRF-9001AB',
+  callId: 'call-9001',
+  orderType: 'maintenance',
+  machineId: 'hydraulic-press-3',
+  machineName: 'Hydraulic Press 3',
+  faultCode: 'E-47',
+  partSku: 'SKU-HYD-47',
+  partName: 'Main Ram Seal Kit',
+  binLocation: 'Bin B-12',
+  qty: 1,
+  availableStock: 4,
+  priority: 'Critical',
+  status: 'pending_confirmation',
+  sourceDocId: 'OEM-HYD-P3-112',
+  sourcePageRef: 'p.112',
+  notes: 'Ram pressure drop during dwell stroke',
+  expiresAtMs: 1_700_000_120_000,
+};
+
+test('LiveCmmsConnector: blocks private/loopback/metadata SSRF hosts and enforces host allowlist', () => {
+  assert.equal(isBlockedInternalHost('127.0.0.1'), true);
+  assert.equal(isBlockedInternalHost('169.254.169.254'), true);
+  assert.equal(isBlockedInternalHost('metadata.google.internal'), true);
+  assert.equal(isBlockedInternalHost('10.20.30.40'), true);
+  assert.equal(isBlockedInternalHost('192.168.1.50'), true);
+  assert.equal(isBlockedInternalHost('cmms.plant-erp.example.com'), false);
+
+  const blocked = validateCmmsBaseUrl('http://169.254.169.254/latest/meta-data');
+  assert.equal(blocked.ok, false);
+
+  const notAllowlisted = validateCmmsBaseUrl('https://evil.example.net', ['cmms.plant.example.com']);
+  assert.equal(notAllowlisted.ok, false);
+
+  const allowed = validateCmmsBaseUrl('https://cmms.plant.example.com', ['cmms.plant.example.com']);
+  assert.equal(allowed.ok, true);
+});
+
+test('LiveCmmsConnector: maps SAP PM, Maximo, MaintainX, and Generic REST payloads accurately', () => {
+  const sap = buildProviderWorkOrderPayload('sap_pm', SAMPLE_DRAFT, 'WO-2301');
+  assert.equal(sap.path, '/api/v1/maintenance-orders');
+  assert.equal(sap.body.OrderNumber, 'WO-2301');
+  assert.equal(sap.body.MaterialNumber, 'SKU-HYD-47');
+  assert.equal(sap.body.Priority, '1');
+
+  const maximo = buildProviderWorkOrderPayload('maximo', SAMPLE_DRAFT, 'WO-2301');
+  assert.equal(maximo.path, '/oslc/os/mxwo');
+  assert.equal(maximo.body.wonum, 'WO-2301');
+  assert.equal(maximo.body.itemnum, 'SKU-HYD-47');
+
+  const maintainx = buildProviderWorkOrderPayload('maintainx', SAMPLE_DRAFT, 'WO-2301');
+  assert.equal(maintainx.path, '/v1/workorders');
+  assert.equal(maintainx.body.idempotencyKey, 'DRF-9001AB');
+
+  const generic = buildProviderWorkOrderPayload('generic_rest', SAMPLE_DRAFT, 'WO-2301');
+  assert.equal(generic.path, '/v1/work-orders');
+  assert.equal(generic.body.draftId, 'DRF-9001AB');
+});
+
+test('LiveCmmsConnector: forwards Idempotency-Key & Bearer auth and retries transient HTTP 503', async () => {
+  let attempts = 0;
+  let capturedHeaders: Record<string, string> = {};
+  const mockFetch: typeof fetch = async (_input, init) => {
+    attempts += 1;
+    capturedHeaders = (init?.headers ?? {}) as Record<string, string>;
+    if (attempts === 1) {
+      return new Response('Service Unavailable', { status: 503 });
+    }
+    return new Response(JSON.stringify({ id: 'SAP-WO-88412' }), {
+      status: 201,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+
+  const connector = new LiveCmmsConnector(
+    {
+      provider: 'sap_pm',
+      baseUrl: 'https://sap-gateway.plant.example.com',
+      apiToken: 'test-token-value',
+      authHeader: 'Authorization',
+      allowedHosts: ['sap-gateway.plant.example.com'],
+      timeoutMs: 3000,
+    },
+    mockFetch
+  );
+
+  const res = await connector.pushWorkOrder(SAMPLE_DRAFT, 'WO-2301');
+  assert.equal(attempts, 2);
+  assert.equal(res.synced, true);
+  assert.equal(res.externalOrderId, 'SAP-WO-88412');
+  assert.equal(capturedHeaders['Idempotency-Key'], 'DRF-9001AB');
+  assert.equal(capturedHeaders['Authorization'], 'Bearer test-token-value');
+});
+
+test('audioNoiseTools: WAV encode/parse roundtrip, 24kHz->16kHz resample, and exact +6 dB / 0 dB SNR mixing', () => {
+  // Create a 1-second 440 Hz sine wave at 24 kHz
+  const sr24 = 24000;
+  const sine24 = new Float32Array(sr24);
+  for (let i = 0; i < sr24; i++) {
+    sine24[i] = Math.sin((2 * Math.PI * 440 * i) / sr24) * 0.4;
+  }
+
+  const wav24 = encodeMonoWav16Bit(sine24, sr24);
+  const decoded = parseWavBuffer(wav24);
+  assert.equal(decoded.sampleRate, 24000);
+  assert.equal(decoded.samples.length, sr24);
+
+  const speech16k = resampleMonoLinear(decoded.samples, 24000, 16000);
+  assert.equal(speech16k.length, 16000);
+
+  const noiseBed = generate85DbMachineNoiseBed(2, 16000, 85001);
+  assert.equal(noiseBed.length, 32000);
+  const bedRms = computeRms(noiseBed);
+  assert.ok(bedRms > 0.17 && bedRms < 0.23, `Expected calibrated ~0.20 RMS noise bed, got ${bedRms}`);
+
+  const snr6 = mixSpeechWithMachineNoise(speech16k, noiseBed, 6);
+  assert.ok(Math.abs(snr6.actualSnrDb - 6) < 0.05, `Expected ~6 dB SNR, got ${snr6.actualSnrDb}`);
+
+  const snr0 = mixSpeechWithMachineNoise(speech16k, noiseBed, 0);
+  assert.ok(Math.abs(snr0.actualSnrDb - 0) < 0.05, `Expected ~0 dB SNR, got ${snr0.actualSnrDb}`);
+});
+
+test('extractFaultCodesFromQuery: extracts spaced ASR codes (ERR 88, SKU BRG 08, ALM 304) without false matches on Tamil/English words', () => {
+  assert.deepEqual(
+    extractFaultCodesFromQuery(
+      'Air compressor 1 var ERR 88 high discharge temperature alarm aahe. Enna English?'
+    ),
+    ['ERR88']
+  );
+  assert.deepEqual(
+    extractFaultCodesFromQuery('Conveyor Line B VFD 12 SKU BRG 08 stock check'),
+    ['VFD12', 'SKUBRG08']
+  );
+  assert.deepEqual(extractFaultCodesFromQuery('Enna spare parts venum?'), []);
+});
+
+

@@ -53,7 +53,10 @@ function normalizeCode(raw: string): string {
 }
 
 export function extractFaultCodesFromQuery(query: string): string[] {
-  const matches = query.match(/\b(?:E|ALM|VFD|ERR|WO|SKU)[-\s]?[A-Z0-9]{1,8}(?:-[0-9]{1,4})?\b/gi) ?? [];
+  const matches =
+    query.match(
+      /\b(?:SKU[-\s]?[A-Z]{2,5}[-\s]?\d{1,4}|(?:ALM|VFD|ERR|WO|E)[-\s]?\d{1,4})\b/gi
+    ) ?? [];
   return Array.from(new Set(matches.map((m) => normalizeCode(m))));
 }
 

@@ -1,0 +1,170 @@
+{
+  "schemaVersion": "1.0.0",
+  "service": "YantraVoice Live CMMS Connector",
+  "writeGuard": {
+    "draftTtlSeconds": 120,
+    "singleUseDraftId": true,
+    "idempotencyHeader": "Idempotency-Key",
+    "traceHeaders": [
+      "X-YantraVoice-Call-Id",
+      "X-YantraVoice-Order-Number"
+    ],
+    "retryPolicy": {
+      "maxAttempts": 2,
+      "retryableHttpStatus": [429, 502, 503, 504],
+      "defaultTimeoutMs": 8000
+    }
+  },
+  "internalRoutes": {
+    "status": {
+      "method": "GET",
+      "path": "/api/cmms/status",
+      "description": "Returns non-secret connector configuration state, active provider, target host, and last sync outcome."
+    },
+    "inventorySync": {
+      "method": "POST",
+      "path": "/api/cmms/inventory/sync",
+      "description": "Pulls live spare parts inventory counts and bin locations from the configured external CMMS."
+    },
+    "createWorkOrder": {
+      "method": "POST",
+      "path": "/api/cmms/work-orders",
+      "description": "Dispatches a confirmed work order or reorder request to the configured external CMMS using draftId as Idempotency-Key."
+    },
+    "updateWorkOrderStatus": {
+      "method": "PATCH",
+      "path": "/api/cmms/work-orders/:orderNumber/status",
+      "description": "Propagates Open -> In Progress -> Resolved lifecycle transitions to the external CMMS."
+    }
+  },
+  "providers": {
+    "sap_pm": {
+      "displayName": "SAP S/4HANA Plant Maintenance (PM) / OData REST Gateway",
+      "envProviderValue": "sap_pm",
+      "endpoints": {
+        "createMaintenanceOrder": "POST /api/v1/maintenance-orders",
+        "createReorderRequest": "POST /api/v1/purchase-requisitions",
+        "updateStatus": "PATCH /v1/work-orders/{orderNumber}/status",
+        "fetchInventory": "GET /api/v1/spare-parts"
+      },
+      "sampleWorkOrderPayload": {
+        "OrderNumber": "WO-2301",
+        "ExternalReferenceId": "DRF-A1B2C3",
+        "EquipmentId": "hydraulic-press-3",
+        "EquipmentDescription": "Hydraulic Press 3",
+        "NotificationCode": "E-47",
+        "Priority": "2",
+        "OrderType": "PM01",
+        "MaterialNumber": "SKU-HYD-47",
+        "StorageBin": "Bin B-12",
+        "RequiredQuantity": 1,
+        "SourceCitation": "OEM-HYD-P3-112 (p.112)",
+        "LongText": "Ram pressure drop under load; relief valve / main ram seal replacement."
+      }
+    },
+    "maximo": {
+      "displayName": "IBM Maximo Application Suite (OSLC REST API)",
+      "envProviderValue": "maximo",
+      "endpoints": {
+        "createMaintenanceOrder": "POST /oslc/os/mxwo",
+        "createReorderRequest": "POST /oslc/os/mxpr",
+        "updateStatus": "PATCH /v1/work-orders/{orderNumber}/status",
+        "fetchInventory": "GET /oslc/os/mxinvbalance"
+      },
+      "sampleWorkOrderPayload": {
+        "wonum": "WO-2301",
+        "externalrefid": "DRF-A1B2C3",
+        "assetnum": "hydraulic-press-3",
+        "description": "Hydraulic Press 3 — Fault E-47 (SKU-HYD-47)",
+        "worktype": "CM",
+        "wopriority": 2,
+        "status": "WAPPR",
+        "siteid": "PLANT01",
+        "itemnum": "SKU-HYD-47",
+        "binnum": "Bin B-12",
+        "itemqty": 1,
+        "pluspcustomer": "YANTRAVOICE",
+        "description_longdescription": "Ram pressure drop under load. [Citation: OEM-HYD-P3-112 p.112]"
+      }
+    },
+    "maintainx": {
+      "displayName": "MaintainX REST API v1",
+      "envProviderValue": "maintainx",
+      "endpoints": {
+        "createMaintenanceOrder": "POST /v1/workorders",
+        "createReorderRequest": "POST /v1/workorders",
+        "updateStatus": "PATCH /v1/work-orders/{orderNumber}/status",
+        "fetchInventory": "GET /v1/inventory"
+      },
+      "sampleWorkOrderPayload": {
+        "title": "[E-47] Hydraulic Press 3 — Main Ram Seal Kit",
+        "description": "Ram pressure drop under load.\nSource: OEM-HYD-P3-112 (p.112)\nBin: Bin B-12 · SKU: SKU-HYD-47 (Qty 1)",
+        "priority": "HIGH",
+        "assetId": "hydraulic-press-3",
+        "externalId": "WO-2301",
+        "idempotencyKey": "DRF-A1B2C3",
+        "categories": ["BreakdownMaintenance"],
+        "parts": [
+          {
+            "sku": "SKU-HYD-47",
+            "quantity": 1,
+            "binLocation": "Bin B-12"
+          }
+        ]
+      }
+    },
+    "upkeep": {
+      "displayName": "UpKeep CMMS REST API v1",
+      "envProviderValue": "upkeep",
+      "endpoints": {
+        "createMaintenanceOrder": "POST /v1/workorders",
+        "createReorderRequest": "POST /v1/workorders",
+        "updateStatus": "PATCH /v1/work-orders/{orderNumber}/status",
+        "fetchInventory": "GET /v1/inventory"
+      },
+      "sampleWorkOrderPayload": {
+        "title": "[VFD-12] Conveyor Line B — Head Pulley Drive Bearing",
+        "description": "Overcurrent trip; SKU out of stock — urgent reorder.\nSource: OEM-CNV-LB-074 (p.74)\nBin: Bin A-04 · SKU: SKU-BRG-08 (Qty 1)",
+        "priority": "CRITICAL",
+        "assetId": "conveyor-line-b",
+        "externalId": "WO-2302",
+        "idempotencyKey": "DRF-D4E5F6",
+        "categories": ["SparePartReorder"],
+        "parts": [
+          {
+            "sku": "SKU-BRG-08",
+            "quantity": 1,
+            "binLocation": "Bin A-04"
+          }
+        ]
+      }
+    },
+    "generic_rest": {
+      "displayName": "Generic Plant ERP / Custom CMMS REST Bridge",
+      "envProviderValue": "generic_rest",
+      "endpoints": {
+        "createMaintenanceOrder": "POST /v1/work-orders",
+        "createReorderRequest": "POST /v1/reorder-requests",
+        "updateStatus": "PATCH /v1/work-orders/{orderNumber}/status",
+        "fetchInventory": "GET /v1/inventory"
+      },
+      "sampleWorkOrderPayload": {
+        "orderNumber": "WO-2301",
+        "draftId": "DRF-A1B2C3",
+        "callId": "call-7f2a10",
+        "orderType": "maintenance",
+        "machineId": "hydraulic-press-3",
+        "machineName": "Hydraulic Press 3",
+        "faultCode": "E-47",
+        "partSku": "SKU-HYD-47",
+        "partName": "Main Ram Seal Kit",
+        "binLocation": "Bin B-12",
+        "qty": 1,
+        "priority": "High",
+        "sourceDocId": "OEM-HYD-P3-112",
+        "sourcePageRef": "p.112",
+        "notes": "Ram pressure drop under load."
+      }
+    }
+  }
+}

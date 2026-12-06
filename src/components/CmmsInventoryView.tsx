@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
   ClipboardList,
@@ -7,8 +7,21 @@ import {
   AlertTriangle,
   ArrowRight,
   Lock,
+  Link2,
+  RefreshCw,
 } from 'lucide-react';
 import type { InventoryItem, WorkOrder, WorkOrderStatus } from '../shared/types.ts';
+
+interface CmmsConnectorStatus {
+  configured: boolean;
+  mode: 'live_cmms' | 'firestore_standalone';
+  provider: string;
+  endpointHost: string | null;
+  authConfigured: boolean;
+  lastSyncAtIso: string | null;
+  lastSyncStatus: 'idle' | 'ok' | 'error';
+  lastSyncMessage: string | null;
+}
 
 interface CmmsInventoryViewProps {
   workOrders: WorkOrder[];
@@ -29,6 +42,46 @@ export const CmmsInventoryView: React.FC<CmmsInventoryViewProps> = ({
   const [resetting, setResetting] = useState(false);
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<'ALL' | WorkOrderStatus>('ALL');
+  const [cmmsStatus, setCmmsStatus] = useState<CmmsConnectorStatus | null>(null);
+  const [syncingCmms, setSyncingCmms] = useState(false);
+  const [cmmsSyncFeedback, setCmmsSyncFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/cmms/status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: CmmsConnectorStatus | null) => {
+        if (active && data) setCmmsStatus(data);
+      })
+      .catch(() => {
+        // ignore if offline
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSyncLiveCmms = async () => {
+    setSyncingCmms(true);
+    setCmmsSyncFeedback(null);
+    try {
+      const res = await fetch('/api/cmms/inventory/sync', { method: 'POST' });
+      const data = (await res.json()) as { ok?: boolean; items?: unknown[]; error?: string };
+      if (res.ok && data.ok) {
+        setCmmsSyncFeedback(`Synced ${data.items?.length ?? 0} spare part records from live CMMS.`);
+      } else {
+        setCmmsSyncFeedback(data.error || 'Live CMMS sync could not complete.');
+      }
+      const statusRes = await fetch('/api/cmms/status');
+      if (statusRes.ok) {
+        setCmmsStatus((await statusRes.json()) as CmmsConnectorStatus);
+      }
+    } catch {
+      setCmmsSyncFeedback('Unable to reach server CMMS connector endpoint.');
+    } finally {
+      setSyncingCmms(false);
+    }
+  };
 
   const openCount = workOrders.filter((w) => w.status === 'Open').length;
   const inProgressCount = workOrders.filter((w) => w.status === 'In Progress').length;
@@ -43,6 +96,17 @@ export const CmmsInventoryView: React.FC<CmmsInventoryViewProps> = ({
     setUpdatingOrderId(id);
     try {
       await onAdvanceStatus(id, wo.status);
+      if (cmmsStatus?.configured) {
+        const nextStatus: WorkOrderStatus =
+          wo.status === 'Open' ? 'In Progress' : 'Resolved';
+        await fetch(`/api/cmms/work-orders/${encodeURIComponent(wo.orderNumber)}/status`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: nextStatus }),
+        }).catch(() => {
+          // non-fatal background sync
+        });
+      }
     } finally {
       setUpdatingOrderId(null);
     }
@@ -103,6 +167,48 @@ export const CmmsInventoryView: React.FC<CmmsInventoryViewProps> = ({
             </button>
           )}
         </div>
+      </div>
+
+      {/* Live External CMMS Bridge Strip */}
+      <div className="bg-white dark:bg-[#111827] border border-[#E2E8F0] dark:border-[#1E293B] rounded-xl px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="flex items-start gap-3">
+          <Link2
+            className={`w-4 h-4 mt-0.5 shrink-0 ${
+              cmmsStatus?.configured ? 'text-[#059669]' : 'text-[#64748B] dark:text-[#94A3B8]'
+            }`}
+          />
+          <div>
+            <div className="flex items-center gap-2 text-sm font-medium text-[#0F172A] dark:text-[#F8FAFC]">
+              <span>
+                {cmmsStatus?.configured
+                  ? `Live CMMS Bridge Active (${cmmsStatus.provider.toUpperCase()} · ${cmmsStatus.endpointHost})`
+                  : 'Firestore Standalone Mode (Live CMMS Adapter Ready)'}
+              </span>
+            </div>
+            <p className="text-xs text-[#64748B] dark:text-[#94A3B8] mt-0.5">
+              {cmmsStatus?.configured
+                ? cmmsStatus.lastSyncMessage ||
+                  'Confirmed work orders push automatically with Idempotency-Key protection.'
+                : 'Supports SAP PM, IBM Maximo, MaintainX, UpKeep, and Generic REST via server env CMMS_BASE_URL + CMMS_API_TOKEN.'}
+            </p>
+            {cmmsSyncFeedback && (
+              <p className="text-xs font-mono text-[#1D4ED8] dark:text-[#60A5FA] mt-1">
+                {cmmsSyncFeedback}
+              </p>
+            )}
+          </div>
+        </div>
+        {cmmsStatus?.configured && (
+          <button
+            type="button"
+            disabled={syncingCmms}
+            onClick={() => void handleSyncLiveCmms()}
+            className="h-9 px-3.5 rounded-lg border border-[#E2E8F0] dark:border-[#1E293B] bg-[#F8FAFC] dark:bg-[#0B1120] hover:bg-[#E2E8F0]/60 dark:hover:bg-[#1E293B] text-xs font-medium text-[#0F172A] dark:text-[#F8FAFC] inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${syncingCmms ? 'animate-spin' : ''}`} />
+            <span>{syncingCmms ? 'Syncing…' : 'Sync Live Stock'}</span>
+          </button>
+        )}
       </div>
 
       {/* Flat Hairline KPI Strip */}

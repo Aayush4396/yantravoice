@@ -138,6 +138,8 @@ export function getGeminiBundle(): GeminiClientBundle {
   return cachedPrimaryBundle;
 }
 
+let vertexFallbackLocked = false;
+
 /**
  * Returns available Gemini client bundles in priority order.
  * If Vertex ADC is primary and GEMINI_API_KEY is also present in the environment,
@@ -147,15 +149,27 @@ export function getGeminiBundle(): GeminiClientBundle {
 export function getClientBundlesInPriorityOrder(): GeminiClientBundle[] {
   const bundles: GeminiClientBundle[] = [];
   const primary = getGeminiBundle();
-  bundles.push(primary);
 
   if (primary.authMode === 'vertex_adc') {
     const fallbackApiKey = getApiKeyBundle();
+    if (vertexFallbackLocked && fallbackApiKey) {
+      return [fallbackApiKey];
+    }
+    bundles.push(primary);
     if (fallbackApiKey) {
       bundles.push(fallbackApiKey);
     }
+    return bundles;
   }
+
+  bundles.push(primary);
   return bundles;
+}
+
+export function markVertexFallbackLocked(): void {
+  if (hasApiKeyCredentials()) {
+    vertexFallbackLocked = true;
+  }
 }
 
 export function getLiveModelCandidates(primaryModel: string): string[] {
@@ -185,7 +199,7 @@ export async function generateContentWithFallback(
   let lastError: unknown;
 
   for (let bIdx = 0; bIdx < bundles.length; bIdx += 1) {
-    const { globalClient } = bundles[bIdx];
+    const { globalClient, authMode } = bundles[bIdx];
     let shouldTryNextBundle = false;
 
     for (const model of FALLBACK_TEXT_MODELS) {
@@ -202,6 +216,7 @@ export async function generateContentWithFallback(
       } catch (err) {
         lastError = err;
         if (bIdx < bundles.length - 1 && isVertexApiDisabledOrAuthError(err)) {
+          if (authMode === 'vertex_adc') markVertexFallbackLocked();
           shouldTryNextBundle = true;
           break;
         }
@@ -237,7 +252,7 @@ export async function computeEmbedding768(text: string): Promise<number[] | null
   const bundles = getClientBundlesInPriorityOrder();
 
   for (let bIdx = 0; bIdx < bundles.length; bIdx += 1) {
-    const { globalClient, embeddingModel } = bundles[bIdx];
+    const { globalClient, embeddingModel, authMode } = bundles[bIdx];
     const candidates = Array.from(new Set([embeddingModel, 'gemini-embedding-001']));
     let shouldTryNextBundle = false;
 
@@ -256,6 +271,7 @@ export async function computeEmbedding768(text: string): Promise<number[] | null
         }
       } catch (err) {
         if (bIdx < bundles.length - 1 && isVertexApiDisabledOrAuthError(err)) {
+          if (authMode === 'vertex_adc') markVertexFallbackLocked();
           shouldTryNextBundle = true;
           break;
         }
@@ -277,3 +293,237 @@ export async function computeEmbedding768(text: string): Promise<number[] | null
   }
   return null;
 }
+
+const FALLBACK_TTS_MODELS = [
+  'gemini-3.8-flash-lite-tts',
+  'gemini-3.1-flash-tts-preview',
+] as const;
+
+const FALLBACK_TRANSCRIBE_MODELS = [
+  'gemini-3.5-transcribe',
+  'gemini-3.6-flash',
+  'gemini-3.1-flash-lite',
+] as const;
+
+function wrapRawPcm24kAsWav(pcmBuf: Buffer, sampleRate = 24000): Buffer {
+  const dataLength = pcmBuf.length;
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0, 'ascii');
+  header.writeUInt32LE(36 + dataLength, 4);
+  header.write('WAVE', 8, 'ascii');
+  header.write('fmt ', 12, 'ascii');
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20); // PCM
+  header.writeUInt16LE(1, 22); // mono
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate * 2, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write('data', 36, 'ascii');
+  header.writeUInt32LE(dataLength, 40);
+  return Buffer.concat([header, pcmBuf]);
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${ms}ms (503 UNAVAILABLE)`));
+    }, ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+function getSpeechClientBundles(): GeminiClientBundle[] {
+  const apiKeyBundle = getApiKeyBundle();
+  const ordered = getClientBundlesInPriorityOrder();
+  if (!apiKeyBundle) return ordered;
+  // Prefer the Gemini Developer API (v1beta) bundle for 3.8 TTS & 3.5 Transcribe
+  return [apiKeyBundle, ...ordered.filter((b) => b !== apiKeyBundle)];
+}
+
+/**
+ * Generates spoken technician audio via Gemini TTS (`gemini-3.8-flash-lite-tts`),
+ * returning a guaranteed standard mono 16-bit WAV buffer (24 kHz) plus model metadata.
+ */
+export async function synthesizeSpeechWav(
+  utterance: string,
+  voiceName: string = 'Charon',
+  _styleHint?: string
+): Promise<{ wavBuffer: Buffer; modelUsed: string; latencyMs: number }> {
+  const bundles = getSpeechClientBundles();
+  const prompt = utterance.trim();
+  let lastError: unknown;
+
+  for (let bIdx = 0; bIdx < bundles.length; bIdx += 1) {
+    const bundle = bundles[bIdx];
+    const client = bundle.authMode === 'api_key' ? bundle.liveClient : bundle.globalClient;
+    let shouldTryNextBundle = false;
+
+    for (const model of FALLBACK_TTS_MODELS) {
+      const t0 = Date.now();
+      try {
+        const response = await withTimeout(
+          client.models.generateContent({
+            model,
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            config: {
+              responseModalities: ['AUDIO'],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: { voiceName },
+                },
+              },
+            },
+          }),
+          25_000,
+          `TTS ${model}`
+        );
+        const part = response.candidates?.[0]?.content?.parts?.find((p) =>
+          Boolean(p.inlineData?.data)
+        );
+        const b64 = part?.inlineData?.data;
+        if (!b64) {
+          throw new Error(`TTS model ${model} returned no audio inlineData.`);
+        }
+        const rawBuf = Buffer.from(b64, 'base64');
+        const isAlreadyWav =
+          rawBuf.length >= 44 &&
+          rawBuf.toString('ascii', 0, 4) === 'RIFF' &&
+          rawBuf.toString('ascii', 8, 12) === 'WAVE';
+
+        let sampleRate = 24000;
+        const mime = part?.inlineData?.mimeType || '';
+        const rateMatch = mime.match(/rate=(\d+)/i);
+        if (rateMatch) sampleRate = Number(rateMatch[1]) || 24000;
+
+        const wavBuffer = isAlreadyWav ? rawBuf : wrapRawPcm24kAsWav(rawBuf, sampleRate);
+        return {
+          wavBuffer,
+          modelUsed: model,
+          latencyMs: Date.now() - t0,
+        };
+      } catch (err) {
+        lastError = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (
+          bIdx < bundles.length - 1 &&
+          (isVertexApiDisabledOrAuthError(err) || /Unknown name.*speechConfig|INVALID_ARGUMENT/i.test(msg))
+        ) {
+          if (bundle.authMode === 'vertex_adc') markVertexFallbackLocked();
+          shouldTryNextBundle = true;
+          break;
+        }
+        const status = extractStatusCode(err);
+        if (
+          (status !== null && RECOVERABLE_STATUS_CODES.has(status)) ||
+          /NOT_FOUND|UNAVAILABLE|RESOURCE_EXHAUSTED|INTERNAL|timed out/i.test(msg)
+        ) {
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    if (!shouldTryNextBundle) break;
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('All Gemini TTS fallback models failed.');
+}
+
+/**
+ * Transcribes a mono 16-bit WAV audio clip (including 85 dB noisy shop-floor recordings)
+ * using Gemini Speech Transcription (`gemini-3.5-transcribe` with resilient fallback).
+ */
+export async function transcribeWavAudio(
+  wavBuffer: Buffer,
+  languageHint?: string
+): Promise<{ transcript: string; modelUsed: string; latencyMs: number }> {
+  const bundles = getSpeechClientBundles();
+  const base64Audio = wavBuffer.toString('base64');
+  const instruction = [
+    'Transcribe the technician speech in this noisy factory-floor audio recording verbatim.',
+    languageHint ? `Expected language / dialect mix: ${languageHint}.` : '',
+    'Preserve all exact machine names, fault codes (e.g., E-47, ALM-304, VFD-12, ERR-88, E-999), and part SKUs (e.g., SKU-HYD-47, SKU-FLT-19, SKU-BRG-08, SKU-OIL-88).',
+    'Output ONLY the verbatim transcript text with no markdown, timestamps, or commentary.',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  let lastError: unknown;
+
+  for (let bIdx = 0; bIdx < bundles.length; bIdx += 1) {
+    const bundle = bundles[bIdx];
+    const client = bundle.authMode === 'api_key' ? bundle.liveClient : bundle.globalClient;
+    let shouldTryNextBundle = false;
+
+    for (const model of FALLBACK_TRANSCRIBE_MODELS) {
+      const t0 = Date.now();
+      try {
+        const response = await withTimeout(
+          client.models.generateContent({
+            model,
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: 'audio/wav',
+                      data: base64Audio,
+                    },
+                  },
+                  { text: instruction },
+                ],
+              },
+            ],
+          }),
+          25_000,
+          `Transcribe ${model}`
+        );
+        const transcript = (response.text ?? '').trim();
+        if (!transcript) {
+          throw new Error(`Transcription model ${model} returned empty transcript.`);
+        }
+        return {
+          transcript,
+          modelUsed: model,
+          latencyMs: Date.now() - t0,
+        };
+      } catch (err) {
+        lastError = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (bIdx < bundles.length - 1 && isVertexApiDisabledOrAuthError(err)) {
+          if (bundle.authMode === 'vertex_adc') markVertexFallbackLocked();
+          shouldTryNextBundle = true;
+          break;
+        }
+        const status = extractStatusCode(err);
+        if (
+          (status !== null && RECOVERABLE_STATUS_CODES.has(status)) ||
+          /NOT_FOUND|UNAVAILABLE|RESOURCE_EXHAUSTED|INTERNAL|timed out/i.test(msg)
+        ) {
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    if (!shouldTryNextBundle) break;
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('All Gemini transcription fallback models failed.');
+}
+
