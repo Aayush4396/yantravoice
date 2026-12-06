@@ -1,9 +1,10 @@
-import { initializeApp } from 'firebase/app';
+import { initializeApp, type FirebaseApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
   signOut as firebaseSignOut,
+  type Auth,
   type User,
 } from 'firebase/auth';
 import {
@@ -23,6 +24,7 @@ import {
   updateDoc,
   where,
   writeBatch,
+  type Firestore,
   type Unsubscribe,
 } from 'firebase/firestore';
 import {
@@ -71,9 +73,30 @@ const firebaseConfig: FirebaseAppletConfig = localConfig ?? {
   messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID ?? '',
 };
 
-const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId || '(default)');
-export const auth = getAuth(app);
+export const isFirebaseConfigured = Boolean(
+  firebaseConfig.apiKey?.trim() &&
+    firebaseConfig.projectId?.trim() &&
+    firebaseConfig.appId?.trim()
+);
+
+let app: FirebaseApp | null = null;
+export let db: Firestore | null = null;
+export let auth: Auth | null = null;
+
+if (isFirebaseConfigured) {
+  app = initializeApp(firebaseConfig);
+  db = getFirestore(app, firebaseConfig.firestoreDatabaseId || '(default)');
+  auth = getAuth(app);
+}
+
+function requireDb(): Firestore {
+  if (!db) {
+    throw new Error(
+      'Firebase Firestore is not configured. Provide firebase-applet-config.json or VITE_FIREBASE_* environment variables.'
+    );
+  }
+  return db;
+}
 
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -112,13 +135,13 @@ export function handleFirestoreError(
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
+      userId: auth?.currentUser?.uid,
+      email: auth?.currentUser?.email,
+      emailVerified: auth?.currentUser?.emailVerified,
+      isAnonymous: auth?.currentUser?.isAnonymous,
+      tenantId: auth?.currentUser?.tenantId,
       providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
+        auth?.currentUser?.providerData?.map((provider) => ({
           providerId: provider.providerId,
           email: provider.email,
         })) || [],
@@ -131,6 +154,7 @@ export function handleFirestoreError(
 }
 
 async function testConnection(): Promise<void> {
+  if (!db) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
@@ -140,14 +164,22 @@ async function testConnection(): Promise<void> {
   }
 }
 
-void testConnection();
+if (isFirebaseConfigured) {
+  void testConnection();
+}
 
 export async function signInWithGoogle(): Promise<User> {
+  if (!auth) {
+    throw new Error(
+      'Firebase Auth is not configured in this workspace. Add firebase-applet-config.json (gitignored) or VITE_FIREBASE_* environment variables, or use Terminal Preview mode.'
+    );
+  }
   const result = await signInWithPopup(auth, googleProvider);
   return result.user;
 }
 
 export async function signOutTerminal(): Promise<void> {
+  if (!auth) return;
   await firebaseSignOut(auth);
 }
 
@@ -156,9 +188,10 @@ export async function signOutTerminal(): Promise<void> {
  * 4-machine demo plant inventory + historical tickets exist in Firestore.
  */
 export async function ensureWorkspaceSeeded(userId: string): Promise<void> {
+  const firestore = requireDb();
   const uid = sanitizeId(userId, 128);
   const workspacePath = `users/${uid}`;
-  const workspaceRef = doc(db, 'users', uid);
+  const workspaceRef = doc(firestore, 'users', uid);
 
   try {
     const snap = await getDoc(workspaceRef);
@@ -181,7 +214,7 @@ export async function ensureWorkspaceSeeded(userId: string): Promise<void> {
   const invPath = `users/${uid}/inventory`;
   let existingInvCount = 0;
   try {
-    const q = query(collection(db, 'users', uid, 'inventory'), where('userId', '==', uid));
+    const q = query(collection(firestore, 'users', uid, 'inventory'), where('userId', '==', uid));
     const snap = await getDocs(q);
     existingInvCount = snap.size;
   } catch (error) {
@@ -194,13 +227,14 @@ export async function ensureWorkspaceSeeded(userId: string): Promise<void> {
 }
 
 async function seedPlantCollections(uid: string): Promise<void> {
+  const firestore = requireDb();
   // Batch 1: Seed 6 spare parts SKUs first so workOrders `exists()` rule passes
   const invPath = `users/${uid}/inventory`;
   try {
-    const invBatch = writeBatch(db);
+    const invBatch = writeBatch(firestore);
     for (const item of INITIAL_INVENTORY_SEED) {
       const safe = buildSafeInventoryPayload(uid, item, serverTimestamp(), serverTimestamp());
-      invBatch.set(doc(db, 'users', uid, 'inventory', safe.sku), safe);
+      invBatch.set(doc(firestore, 'users', uid, 'inventory', safe.sku), safe);
     }
     await invBatch.commit();
   } catch (error) {
@@ -210,10 +244,10 @@ async function seedPlantCollections(uid: string): Promise<void> {
   // Batch 2: Seed 4 historical CMMS work orders
   const woPath = `users/${uid}/workOrders`;
   try {
-    const woBatch = writeBatch(db);
+    const woBatch = writeBatch(firestore);
     for (const wo of INITIAL_WORK_ORDERS_SEED) {
       const safe = buildSafeWorkOrderPayload(uid, wo, serverTimestamp(), serverTimestamp());
-      woBatch.set(doc(db, 'users', uid, 'workOrders', safe.orderNumber), safe);
+      woBatch.set(doc(firestore, 'users', uid, 'workOrders', safe.orderNumber), safe);
     }
     await woBatch.commit();
   } catch (error) {
@@ -226,13 +260,14 @@ async function seedPlantCollections(uid: string): Promise<void> {
  * back to the clean 4-machine starting state (with SKU-BRG-08 at 0 stock).
  */
 export async function resetDemoPlantData(userId: string): Promise<void> {
+  const firestore = requireDb();
   const uid = sanitizeId(userId, 128);
   const subcollections = ['workOrders', 'drafts', 'interactions', 'inventory'] as const;
 
   for (const sub of subcollections) {
     const colPath = `users/${uid}/${sub}`;
     try {
-      const q = query(collection(db, 'users', uid, sub), where('userId', '==', uid));
+      const q = query(collection(firestore, 'users', uid, sub), where('userId', '==', uid));
       const snap = await getDocs(q);
       for (const docSnap of snap.docs) {
         await deleteDoc(docSnap.ref);
@@ -250,9 +285,10 @@ export function subscribeInventory(
   onData: (items: InventoryItem[]) => void,
   onError: (err: Error) => void
 ): Unsubscribe {
+  const firestore = requireDb();
   const uid = sanitizeId(userId, 128);
   const path = `users/${uid}/inventory`;
-  const q = query(collection(db, 'users', uid, 'inventory'), where('userId', '==', uid));
+  const q = query(collection(firestore, 'users', uid, 'inventory'), where('userId', '==', uid));
   return onSnapshot(
     q,
     (snap) => {
@@ -276,10 +312,11 @@ export function subscribeWorkOrders(
   onData: (orders: WorkOrder[]) => void,
   onError: (err: Error) => void
 ): Unsubscribe {
+  const firestore = requireDb();
   const uid = sanitizeId(userId, 128);
   const path = `users/${uid}/workOrders`;
   const q = query(
-    collection(db, 'users', uid, 'workOrders'),
+    collection(firestore, 'users', uid, 'workOrders'),
     where('userId', '==', uid),
     orderBy('createdAt', 'desc')
   );
@@ -307,10 +344,11 @@ export function subscribeInteractionLogs(
   onData: (logs: InteractionLog[]) => void,
   onError: (err: Error) => void
 ): Unsubscribe {
+  const firestore = requireDb();
   const uid = sanitizeId(userId, 128);
   const path = `users/${uid}/interactions`;
   const q = query(
-    collection(db, 'users', uid, 'interactions'),
+    collection(firestore, 'users', uid, 'interactions'),
     where('userId', '==', uid),
     orderBy('createdAt', 'desc')
   );
@@ -342,14 +380,15 @@ export async function commitWorkOrderTransaction(
   draft: WorkOrderDraft,
   orderNumber: string
 ): Promise<{ orderNumber: string; remainingStock: number }> {
+  const firestore = requireDb();
   const uid = sanitizeId(userId, 128);
   const safeOrderId = sanitizeId(orderNumber, 32, 'WO-2301');
-  const invRef = doc(db, 'users', uid, 'inventory', draft.partSku);
-  const woRef = doc(db, 'users', uid, 'workOrders', safeOrderId);
+  const invRef = doc(firestore, 'users', uid, 'inventory', draft.partSku);
+  const woRef = doc(firestore, 'users', uid, 'workOrders', safeOrderId);
   const path = `users/${uid}/workOrders/${safeOrderId}`;
 
   try {
-    return await runTransaction(db, async (tx) => {
+    return await runTransaction(firestore, async (tx) => {
       const invSnap = await tx.get(invRef);
       if (!invSnap.exists()) {
         throw new Error(`Inventory SKU ${draft.partSku} not found in Firestore.`);
@@ -421,11 +460,12 @@ export async function advanceWorkOrderStatus(
 
   if (!nextStatus) return currentStatus;
 
+  const firestore = requireDb();
   const uid = sanitizeId(userId, 128);
   const safeId = sanitizeId(orderId, 64);
   const path = `users/${uid}/workOrders/${safeId}`;
   try {
-    await updateDoc(doc(db, 'users', uid, 'workOrders', safeId), {
+    await updateDoc(doc(firestore, 'users', uid, 'workOrders', safeId), {
       status: nextStatus,
       updatedAt: serverTimestamp(),
     });
@@ -442,13 +482,14 @@ export async function saveInteractionLog(
   userId: string,
   log: Omit<InteractionLog, 'id' | 'userId' | 'createdAt' | 'updatedAt'>
 ): Promise<void> {
+  const firestore = requireDb();
   const uid = sanitizeId(userId, 128);
   const docId = sanitizeId(`INT-${Date.now().toString(36).toUpperCase()}`, 64);
   const path = `users/${uid}/interactions/${docId}`;
   const safePayload = buildSafeInteractionPayload(uid, log, serverTimestamp(), serverTimestamp());
 
   try {
-    await setDoc(doc(db, 'users', uid, 'interactions', docId), safePayload);
+    await setDoc(doc(firestore, 'users', uid, 'interactions', docId), safePayload);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }

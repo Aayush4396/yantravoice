@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { AudioWaveform, ShieldCheck, Moon, Sun, ArrowRight, AlertCircle } from 'lucide-react';
-import { signInWithGoogle } from '../firebase.ts';
+import { isFirebaseConfigured, signInWithGoogle } from '../firebase.ts';
 
 interface SignInViewProps {
   darkMode: boolean;
@@ -82,9 +82,17 @@ export const SignInView: React.FC<SignInViewProps> = ({
               </span>
             </div>
             <p className="font-mono text-[11px] text-[#64748B] dark:text-[#94A3B8] pl-6">
-              Owner-scoped Firestore CMMS · Verified Google SSO · 4 Pre-Loaded Plant Assets
+              {isFirebaseConfigured
+                ? 'Owner-scoped Firestore CMMS · Verified Google SSO · 4 Pre-Loaded Plant Assets'
+                : 'Local Terminal Mode · Live Voice & 30-Query Eval Active · 4 Pre-Loaded Plant Assets'}
             </p>
           </div>
+
+          {!isFirebaseConfigured && (
+            <div className="rounded-lg border border-[#1D4ED8]/25 bg-[#1D4ED8]/5 px-4 py-3 text-xs text-[#1E3A8A] dark:text-[#93C5FD]">
+              Firebase Web config is not present in this workspace (excluded via <span className="font-mono">.gitignore</span>). Launch the terminal in local mode below, or supply <span className="font-mono">VITE_FIREBASE_*</span> variables to enable Google SSO &amp; Firestore sync.
+            </div>
+          )}
 
           {errorMsg && (
             <div
@@ -97,23 +105,36 @@ export const SignInView: React.FC<SignInViewProps> = ({
           )}
 
           <div className="space-y-3">
-            <button
-              type="button"
-              disabled={signingIn}
-              onClick={handleGoogleSignIn}
-              className="w-full h-13 rounded-lg bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-60 text-white font-medium text-sm flex items-center justify-center gap-3 transition-colors cursor-pointer"
-            >
-              <span>{signingIn ? 'Authenticating Terminal…' : 'Sign in with Google'}</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
+            {isFirebaseConfigured ? (
+              <>
+                <button
+                  type="button"
+                  disabled={signingIn}
+                  onClick={handleGoogleSignIn}
+                  className="w-full h-13 rounded-lg bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-60 text-white font-medium text-sm flex items-center justify-center gap-3 transition-colors cursor-pointer"
+                >
+                  <span>{signingIn ? 'Authenticating Terminal…' : 'Sign in with Google'}</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
 
-            <button
-              type="button"
-              onClick={onEnterPreview}
-              className="w-full h-11 rounded-lg border border-[#E2E8F0] dark:border-[#1E293B] hover:bg-[#F8FAFC] dark:hover:bg-[#1E293B]/60 text-sm font-medium text-[#475569] dark:text-[#CBD5E1] transition-colors cursor-pointer"
-            >
-              Inspect Terminal Preview (Read-Only)
-            </button>
+                <button
+                  type="button"
+                  onClick={onEnterPreview}
+                  className="w-full h-11 rounded-lg border border-[#E2E8F0] dark:border-[#1E293B] hover:bg-[#F8FAFC] dark:hover:bg-[#1E293B]/60 text-sm font-medium text-[#475569] dark:text-[#CBD5E1] transition-colors cursor-pointer"
+                >
+                  Inspect Terminal Preview (Read-Only)
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={onEnterPreview}
+                className="w-full h-13 rounded-lg bg-[#1D4ED8] hover:bg-[#1E40AF] text-white font-medium text-sm flex items-center justify-center gap-3 transition-colors cursor-pointer"
+              >
+                <span>Open Plant Terminal Workspace</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
       </main>

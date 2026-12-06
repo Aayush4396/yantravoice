@@ -31,6 +31,7 @@
 ```text
 docs/pilot-validation/
 ├── README.md                                  # This executive summary & artifact map
+├── YantraVoice-Phase1-Prototype-Brief.pdf     # Finalized 4-page executive prototype brief PDF
 ├── 01-eval-harness-85db-noise.md              # 30-query harness + 85 dB industrial noise DSP & results
 ├── 02-tamil-marathi-code-switching.md         # Tamil/Marathi scripts, noisy ASR transcripts & audio manifest
 ├── 03-live-cmms-endpoints-integration.md      # Live CMMS REST bridge, Threat Model, Secret Manager & tests

@@ -20,6 +20,7 @@ import {
   auth,
   commitWorkOrderTransaction,
   ensureWorkspaceSeeded,
+  isFirebaseConfigured,
   resetDemoPlantData,
   saveInteractionLog,
   signOutTerminal,
@@ -84,6 +85,10 @@ export function App() {
   }, [darkMode]);
 
   useEffect(() => {
+    if (!auth) {
+      setAuthReady(true);
+      return;
+    }
     const unsub = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
       setAuthReady(true);
@@ -269,7 +274,7 @@ export function App() {
                 YantraVoice
               </span>
               <span className="text-[11px] font-mono text-[#64748B] dark:text-[#94A3B8]">
-                HMI-BAY-01 · {user ? 'FIRESTORE LIVE' : 'READ-ONLY PREVIEW'}
+                HMI-BAY-01 · {user ? 'FIRESTORE LIVE' : isFirebaseConfigured ? 'READ-ONLY PREVIEW' : 'LOCAL TERMINAL'}
               </span>
             </div>
           </div>
@@ -346,15 +351,19 @@ export function App() {
         <div className="bg-[#1D4ED8]/[0.06] dark:bg-[#1D4ED8]/15 border-b border-[#1D4ED8]/20">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 text-xs font-mono text-[#1D4ED8] dark:text-[#93C5FD] flex flex-wrap items-center justify-between gap-2">
             <span>
-              Terminal Preview Mode · Hybrid KB search &amp; 30-query eval are live; sign in with Google to persist CMMS writes to Firestore.
+              {isFirebaseConfigured
+                ? 'Terminal Preview Mode · Hybrid KB search & 30-query eval are live; sign in with Google to persist CMMS writes to Firestore.'
+                : 'Local Terminal Mode · Live Voice, 85 dB clips, Hybrid KB & 30-query eval are active (in-memory CMMS ledger; add VITE_FIREBASE_* to sync Firestore).'}
             </span>
-            <button
-              type="button"
-              onClick={() => setPreviewMode(false)}
-              className="underline font-semibold cursor-pointer"
-            >
-              Switch to Google Sign-In
-            </button>
+            {isFirebaseConfigured && (
+              <button
+                type="button"
+                onClick={() => setPreviewMode(false)}
+                className="underline font-semibold cursor-pointer"
+              >
+                Switch to Google Sign-In
+              </button>
+            )}
           </div>
         </div>
       )}
