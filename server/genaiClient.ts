@@ -13,10 +13,10 @@ export interface GeminiClientBundle {
 }
 
 const FALLBACK_TEXT_MODELS = [
+  'gemini-3.8-flash',
   'gemini-3.6-flash',
   'gemini-3.1-flash-lite',
   'gemini-flash-latest',
-  'gemini-3.7-flash',
 ] as const;
 
 const RECOVERABLE_STATUS_CODES = new Set([404, 429, 500, 503]);
@@ -301,7 +301,7 @@ const FALLBACK_TTS_MODELS = [
 
 const FALLBACK_TRANSCRIBE_MODELS = [
   'gemini-3.5-transcribe',
-  'gemini-3.6-flash',
+  'gemini-3.8-flash',
   'gemini-3.1-flash-lite',
 ] as const;
 

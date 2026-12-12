@@ -188,13 +188,19 @@ async function bootstrap() {
   });
 
   app.patch('/api/cmms/work-orders/:orderNumber/status', async (req, res) => {
+    const rawOrderNumber = typeof req.params.orderNumber === 'string' ? req.params.orderNumber.trim() : '';
+    const safeOrderNumber = sanitizeUpperCode(rawOrderNumber, 32, '');
+    if (!safeOrderNumber || !/^[A-Z0-9-]+$/.test(rawOrderNumber)) {
+      res.status(400).json({ error: 'Invalid work order number.' });
+      return;
+    }
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const status = typeof body.status === 'string' ? (body.status as WorkOrderStatus) : null;
     if (!status || !VALID_WO_STATUSES.has(status)) {
       res.status(400).json({ error: 'Valid status required: Open, In Progress, or Resolved.' });
       return;
     }
-    const result = await liveCmmsConnector.updateWorkOrderStatus(req.params.orderNumber, status);
+    const result = await liveCmmsConnector.updateWorkOrderStatus(safeOrderNumber, status);
     res.status(result.synced || result.mode === 'firestore_standalone' ? 200 : 502).json(result);
   });
 
